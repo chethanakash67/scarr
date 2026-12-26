@@ -6,9 +6,10 @@ import {api,type User,type Profile} from './model'
 import {Columns,Initial} from './community'
 import {AccountForm} from './account-form'
 import {AdminPanel} from './admin'
+import {Pen} from './pen'
 import {cameFromFeed,visit} from './restore'
 
-type Action={kind:'appreciate',id:string}|{kind:'write'|'login'|'signup'}|{kind:'like'|'bookmark'|'resume'|'comment',id:string}|{kind:'follow',username:string,remove:boolean}
+type Action={kind:'appreciate',id:string}|{kind:'write'|'login'|'signup'}|{kind:'like'|'bookmark'|'resume',id:string}|{kind:'comment',id:string,reply?:string}|{kind:'follow',username:string,remove:boolean}
 type SessionValue={
   user:Profile|null,signIn:(action:Action)=>void,explain:()=>void,refreshNotices:()=>void,
   changes:Record<string,Profile>,update:(profile:Profile,followChanged?:boolean)=>void
@@ -38,7 +39,7 @@ function Going(){
   return <span className="going" aria-hidden="true" data-loading={pending||undefined}/>
 }
 function Logo(){
-  return <Link className="logo" href="/" aria-label="Scarr home">Scarr</Link>
+  return <Link className="logo" href="/" aria-label="Scarr home">Scarr<Pen className="nib"/></Link>
 }
 export function Back(){
   const router=useRouter()
@@ -112,10 +113,10 @@ export function Shell({initial,children}:{initial:Profile|null,children:React.Re
     {action && <Auth action={action} close={()=>setAction(null)}/>}
     {admin && <AdminPanel close={()=>setAdmin(false)}/>}
     {info && <Modal title="how it works" close={()=>setInfo(false)}>
-      <p>Share something you lived through, in 80 to 5,000 characters. Everyone can read it. Once it’s published, you can delete it but you can’t edit it.</p>
-      <p>Type it out or use the mic. We record timings and key categories like corrections, never the letters in the typing log. The post itself is public. Drafts stay in this browser.</p>
+      <p>Share something you lived through, in 80 to 5,000 characters. Everyone can read it. You can edit it for 30 minutes after publishing and delete it at any time.</p>
+      <p>Type it out or use the mic. We record timings and key categories like corrections, never the letters in the typing log. For speech we record how long you paused and how many words followed, never the audio. The post itself is public. Drafts stay in this browser.</p>
       <p>For you prioritizes recent posts by writers you follow. Appreciations help writers reach new readers. You can appreciate each writer once and undo it on their profile. Following only shows writers you follow.</p>
-      <p>Tap a score to see the breakdown. It’s a signal of typing patterns, never proof of who wrote a story or whether it’s true. Voice input is marked separately.</p>
+      <p>Each post gets one score out of 5 for how naturally it was typed or spoken. It’s a signal, never proof of who wrote a story or whether it’s true.</p>
     </Modal>}
   </Session.Provider>
 }
@@ -163,7 +164,8 @@ export function Auth({action,close}:{action:Action,close:()=>void}){
         if(![400,404].includes((e as {status?:number}).status??0))throw e
       }
       if(action.kind==='comment'){
-        const url='/post/'+action.id+'#reply'
+        const url='/post/'+action.id+(action.reply?'#comment-'+action.reply:'#reply')
+        if(action.reply)try{sessionStorage.setItem('longhand:answer',action.reply)}catch{}
         if(location.pathname==='/post/'+action.id){
           history.replaceState(history.state,'',url)
           location.reload()
@@ -173,7 +175,7 @@ export function Auth({action,close}:{action:Action,close:()=>void}){
       if(action.kind==='write')location.assign('/write')
       else location.reload()
   }
-  const hint=action.kind==='bookmark'?'to save this post privately':action.kind==='appreciate'?'to appreciate this writer':action.kind==='comment'?'to write a comment':action.kind==='follow'?(action.remove?'to unfollow @':'to follow @')+action.username:
+  const hint=action.kind==='bookmark'?'to save this post privately':action.kind==='appreciate'?'to appreciate this writer':action.kind==='comment'?(action.reply?'to reply':'to write a comment'):action.kind==='follow'?(action.remove?'to unfollow @':'to follow @')+action.username:
     action.kind==='like'?'to like this post':action.kind==='resume'?'your session expired. sign in to keep writing.':action.kind==='write'?'to write something':''
   return <AccountForm signup={action.kind==='signup'} resume={action.kind==='resume'} hint={hint} complete={complete} close={close}/>
 }

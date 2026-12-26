@@ -7,3 +7,6 @@ export const tagGroups={
 }
 export const tagNames:Record<string,string>=Object.assign({},...Object.values(tagGroups))
 export const isTag=(value:unknown):value is string=>typeof value==='string' && Object.hasOwn(tagNames,value)
+export const maxTags=3
+/** Keeps known tags, once each. Drafts from before tags could be combined hold a single one. */
+export const cleanTags=(value:unknown)=>[...new Set((Array.isArray(value)?value:[value]).filter(isTag))].slice(0,maxTags)

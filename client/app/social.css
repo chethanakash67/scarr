@@ -50,14 +50,11 @@ nav{min-height:70px}
 article{padding:16px 20px 10px;margin-bottom:14px}
 .byline{justify-content:flex-start;gap:10px}
 .byline .author{min-width:0;overflow-wrap:anywhere}
-.byline>a[aria-label]{white-space:nowrap}
 .initial{font:600 15px/1 system-ui}
 .body{font:16px/1.6 system-ui,sans-serif;margin:10px 0 16px}
 .actions{border-top:1px solid var(--line);padding-top:4px;gap:18px;flex-wrap:wrap;row-gap:0;font-size:13px}
 .actions button{white-space:nowrap}
 .actions .score{letter-spacing:-.2px}
-.breakdown{background:#f1f6fc;border-color:var(--green)}
-.breakdown p{font:13px/1.5 system-ui}
 .note{flex-wrap:wrap}
 .back{margin:0 0 10px}
 .writer{padding:22px}
@@ -69,8 +66,16 @@ article{padding:16px 20px 10px;margin-bottom:14px}
 .reply button{width:auto;min-height:36px;font-size:13px}
 .response{padding:12px 0 4px;border-top:1px solid var(--line);font-size:14px}
 .response a{font-weight:600;color:var(--ink)}
-.response time{margin-left:10px}
-.response button{margin-left:12px;font-size:12px;min-height:28px}
+.responseActions{display:flex;flex-wrap:wrap;gap:0 16px}
+.responseActions button{font-size:13px;min-height:32px;color:var(--quiet)}
+.responseActions button:first-child{font-weight:600;color:var(--green)}
+.response:not(p){scroll-margin:90px}
+.response.focused{background:#fdf3e9;box-shadow:0 0 0 8px #fdf3e9;border-radius:2px}
+.response .answers{margin-right:6px}
+.replies{margin:0 0 6px 12px;padding-left:14px;border-left:2px solid var(--line)}
+.replies>div:first-child>.response{border-top:0}
+.replies>button{font-size:13px;font-weight:600}
+.reply .row>span{display:flex;gap:16px}
 .response p{margin:5px 0;white-space:pre-wrap;line-height:1.55}
 .thread>.muted{font-size:14px;margin:10px 0}
 @media(max-width:1099px){
@@ -108,7 +113,6 @@ article{padding:16px 20px 10px;margin-bottom:14px}
   .byline{gap:8px}
   .byline .author{font-size:14px;gap:7px}
   .byline .follow{min-height:44px}
-  .byline>a[aria-label] time{font-size:11px}
   .writer{padding:14px}
   .writer .controls{flex-wrap:wrap}
   .identity:not(.mine){padding:14px 12px}

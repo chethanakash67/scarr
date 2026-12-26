@@ -2,15 +2,11 @@
 .finder{display:flex;align-items:center;gap:10px;margin:0 0 14px}
 .finder label{flex:1 1 0;min-width:0;margin:0;position:relative;display:block}
 .finder label .glyph{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--quiet);pointer-events:none}
-.finder input,.finder select{width:100%;margin:0;min-height:42px;border-radius:6px;font:400 16px/1.3 system-ui;padding:8px 10px;background:#fffefa}
+.finder input{width:100%;margin:0;min-height:42px;border-radius:6px;font:400 16px/1.3 system-ui;padding:8px 10px;background:#fffefa}
 .finder input{padding-left:36px}
-.finder select{flex:0 0 170px;width:170px;max-width:170px;text-overflow:ellipsis}
 .finder button{flex:none;width:auto;margin:0;padding:0 4px;font-weight:600;min-height:42px}
 .found{display:flex;align-items:center;gap:12px;color:var(--quiet);font-size:14px;margin:0 2px 12px;overflow-wrap:anywhere}
 .found button{font-weight:600;flex-shrink:0}
-.tag{display:inline-block;margin:2px 0 12px;padding:3px 11px;border-radius:14px;background:#f8ede3;color:var(--strong);font:600 12.5px/1.5 system-ui}
-.kind{display:flex;align-items:center;gap:10px;font-size:14px;margin:12px 0;color:var(--quiet)}
-.kind select{max-width:200px;min-height:38px;padding:6px 8px;font-size:16px}
 .report,.memberSafety>button{color:var(--quiet);font-size:13px}
 .memberSafety{display:flex;gap:18px;margin-top:8px}
 .blockedRow{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0}
@@ -30,8 +26,35 @@
 .reportRow div{display:flex;align-items:center;gap:18px;font-weight:600}
 /* Dialogs opened inside a post must not take on its small print. */
 dialog{font-family:system-ui;font-size:16px;color:var(--ink)}
-@media(max-width:480px){
-  .finder{flex-wrap:wrap;gap:8px}
-  .finder label{flex-basis:100%}
-  .finder select{flex:1 1 0;width:auto;max-width:none}
-}
+/* People found by the search box */
+.foundPerson{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.foundPerson:first-child{border-top:0;padding-top:0}
+.foundPerson>a{display:flex;align-items:center;gap:12px;min-width:0;flex:1;color:var(--ink);overflow-wrap:anywhere}
+.foundPerson>a>span:last-child{min-width:0}
+.foundPerson .initial{width:46px;height:46px;font-size:19px}
+.foundPerson b,.foundPerson small,.foundPerson .line{display:block}
+.foundPerson small{font:13px/1.4 system-ui}
+.foundPerson .line{font-size:14px;color:var(--quiet);margin-top:2px}
+.noPeople{margin:0 0 14px}
+.found b{overflow-wrap:anywhere}
+/* Tags on a post, and choosing them while writing */
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 12px}
+.tag{padding:3px 12px;border-radius:14px;background:#f8ede3;color:var(--strong);font:600 12.5px/1.5 system-ui}
+.tagPicker{border:0;margin:14px 0;padding:0;min-width:0}
+.tagPicker legend{padding:0;margin-bottom:8px;font:600 14px/1.4 system-ui;color:var(--ink)}
+.tagPicker small{font:13px/1.4 system-ui;color:var(--quiet)}
+.tagRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.tagRow button{width:auto;margin:0;min-height:36px;padding:0 16px;border:1px solid var(--line);border-radius:18px;background:#fffefa;color:var(--ink);font:500 14px/1.3 system-ui;transition:background .15s,border-color .15s}
+.tagRow button:hover:not(:disabled){text-decoration:none;border-color:var(--accent);background:#fdf6ec}
+.tagRow [aria-pressed=true],.tagRow [aria-pressed=true]:hover:not(:disabled){background:var(--accent);border-color:var(--accent);color:#fffefa}
+.tagRow .addTag{border-style:dashed;border-color:#d3a48d;color:var(--accent);font-weight:600}
+.tagRow .chosenTag{position:relative;padding:0 24px;background:var(--faint);border-color:#e5bfa9;color:var(--strong);font-weight:600}
+.chosenTag span{display:block;transition:transform .15s}
+.chosenTag svg{position:absolute;right:9px;top:50%;width:18px;height:18px;margin-top:-9px;padding:2px;border-radius:50%;background:var(--accent);fill:none;stroke:#fffefa;stroke-width:1.8;stroke-linecap:round;opacity:0;transform:scale(.6);transition:opacity .15s,transform .15s}
+.chosenTag:hover span,.chosenTag:focus-visible span{transform:translateX(-10px)}
+.chosenTag:hover svg,.chosenTag:focus-visible svg{opacity:1;transform:none}
+/* Touch screens have no hover, so the cross is always there. */
+@media(hover:none){.chosenTag span{transform:translateX(-10px)}.chosenTag svg{opacity:1;transform:none}}
+.tagChoices{margin-top:12px;padding:14px;border:1px solid var(--line);border-radius:14px;background:#fdf9f2;display:grid;gap:12px}
+.tagChoices b{display:block;margin-bottom:6px;font:600 12.5px/1.4 system-ui;color:var(--quiet)}
+@media(prefers-reduced-motion:reduce){.tagRow button,.chosenTag span,.chosenTag svg{transition:none}}

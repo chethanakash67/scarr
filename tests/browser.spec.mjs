@@ -4,6 +4,8 @@ import {test,expect} from '@playwright/test'
 import {randomUUID} from 'node:crypto'
 const base=process.env.TEST_BASE||'http://localhost:3000'
 test.setTimeout(90000)
+// The opening animation has a test of its own. Elsewhere, ask for less motion.
+test.use({contextOptions:{reducedMotion:'reduce'}})
 
 // Never write browser fixtures to the desktop or deployment database.
 const server=createRequire(new URL('../server/package.json',import.meta.url))
@@ -44,8 +46,10 @@ test('feed, score and login dialog fit phones and desktop',async({page})=>{
   await expect(page.getByRole('dialog')).toContainText('to follow @')
   await page.keyboard.press('Escape')
   await first.locator('.commentButton').click()
-  await first.locator('.score').click()
-  await expect(first.locator('.breakdown')).toBeVisible()
+  // One total out of 5, and nothing about how it was worked out.
+  await expect(first.locator('.score')).toHaveText(/^written by hand: \d\.\d\d \/ 5$/)
+  await expect(first.locator('button.score')).toHaveCount(0)
+  expect(await (await page.request.get(base+'/api/posts')).text()).not.toMatch(/breakdown|keystroke|voice/)
   for(const width of [320,375,390,430,768,1440]){
     await page.setViewportSize({width,height:850})
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
@@ -82,6 +86,7 @@ test('like after login, draft, blocked insertions, simulated speech, publish and
   await dialog.getByLabel('password',{exact:true}).fill(password)
   await dialog.getByRole('button',{name:'sign in',exact:true}).click()
   await expect(first.getByRole('button',{name:/^liked/})).toBeVisible()
+  await expect(first.locator('time')).toHaveCount(0)
 
   const account=page.locator('#my-profile')
   await page.locator('.profileToggle').click()
@@ -113,7 +118,7 @@ test('like after login, draft, blocked insertions, simulated speech, publish and
   await expect(page.locator('.feedback')).toContainText('pasting is off')
   await field.evaluate(el=>{
     for(const ev of [new ClipboardEvent('paste',{bubbles:true,cancelable:true}),new DragEvent('drop',{bubbles:true,cancelable:true}),
-      ...['insertFromPaste','insertReplacementText'].map(inputType=>new InputEvent('beforeinput',{inputType,bubbles:true,cancelable:true}))]){
+      ...['insertFromPaste','insertReplacementText'].map(inputType=>new InputEvent('beforeinput',{inputType,data:'a whole new sentence written elsewhere',bubbles:true,cancelable:true}))]){
       if(el.dispatchEvent(ev))throw Error('unblocked '+ev.type)
     }
   })
@@ -128,8 +133,10 @@ test('like after login, draft, blocked insertions, simulated speech, publish and
   const sent=(await request).postDataJSON()
   expect(sent.keystroke_log.filter(([,k])=>k==='p')).toHaveLength(5)
   expect(sent.used_voice).toBe(true)
+  expect(sent.voice_log).toEqual([[0,5]])
   await expect(page).toHaveURL(/\/post\//)
-  await expect(page.locator('.breakdown')).toBeVisible()
+  await expect(page.locator('.score')).toHaveText(/ & spoken: \d\.\d\d \/ 5$/)
+  await expect(page.getByText('voice assisted')).toHaveCount(0)
   await page.getByRole('button',{name:'delete',exact:true}).click()
   await page.getByText('delete post',{exact:true}).click()
   await expect(page).toHaveURL(base+'/')
@@ -476,17 +483,38 @@ test('two tabs share one draft and phones can open the help',async({page})=>{
   await expect(page.getByRole('dialog')).toContainText('Share something you lived through')
 })
 
-test('experiences can be tagged, found and filtered',async({page})=>{
+test('experiences can be tagged, and similar ones opened from the tag',async({page})=>{
   const name='tag_'+randomUUID().slice(0,8)
   await member(page,name)
   await page.goto(base+'/write')
-  const field=page.getByRole('textbox',{name:'your experience'}),kind=page.getByLabel('Type of experience')
-  await expect(kind).toHaveValue('')
-  // A tag chosen before writing survives a reload.
-  await kind.selectOption('technical')
+  const field=page.getByRole('textbox',{name:'your experience'}),picker=page.locator('.tagPicker')
+  const chosen=picker.locator('.chosenTag'),add=picker.locator('.addTag')
+  await expect(chosen).toHaveCount(0)
+  await add.click()
+  for(const width of [320,768,1440]){
+    await page.setViewportSize({width,height:900})
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    await page.screenshot({path:'test-results/tags-open-'+width+'.png',fullPage:true})
+  }
+  for(const label of ['Technical','Travel','Career'])await picker.getByRole('button',{name:label,exact:true}).click()
+  // Three is the most, so the list closes and the last tag keeps the focus.
+  await expect(chosen).toHaveText(['Technical','Travel','Career'])
+  await expect(add).toHaveCount(0)
+  await expect(picker.locator('.tagChoices')).toHaveCount(0)
+  await expect(chosen.last()).toBeFocused()
+  await field.focus()
+  const cross=chosen.nth(1).locator('svg')
+  await expect(cross).toHaveCSS('opacity','0')
+  await chosen.nth(1).hover()
+  await expect(cross).toHaveCSS('opacity','1')
+  await page.screenshot({path:'test-results/tags-hover.png'})
+  await page.getByRole('button',{name:'Remove Travel tag'}).click()
+  await expect(chosen).toHaveText(['Technical','Career'])
+  await expect(add).toBeFocused()
+  // Tags chosen before writing survive a reload.
   await page.waitForTimeout(400)
   await page.reload()
-  await expect(kind).toHaveValue('technical')
+  await expect(chosen).toHaveText(['Technical','Career'])
   await field.pressSequentially('Our server went down on a Friday and '+name+' learned to read the logs before touching anything.')
   // One big insertion is refused even when it is not called a paste.
   const typed=await field.inputValue()
@@ -495,7 +523,8 @@ test('experiences can be tagged, found and filtered',async({page})=>{
   await expect(page.locator('.feedback')).toContainText('pasting is off')
   await page.getByRole('button',{name:'publish'}).click()
   await expect(page).toHaveURL(/\/post\//)
-  await expect(page.locator('article .tag')).toHaveText('Technical')
+  await expect(page.locator('article .tag')).toHaveText(['Technical','Career'])
+  await page.screenshot({path:'test-results/post-tags.png'})
   const box=page.getByLabel('write a comment')
   await box.focus()
   await page.keyboard.press('Control+v')
@@ -507,36 +536,13 @@ test('experiences can be tagged, found and filtered',async({page})=>{
   await expect(page.getByText('pasting is off here')).toHaveCount(0)
 
   await page.locator('.logo').click()
-  const search=page.getByRole('searchbox',{name:'Search experiences'}),filter=page.getByLabel('Type of experience')
-  await search.fill(name)
-  await search.press('Enter')
-  await expect(page).toHaveURL(new RegExp('q='+name))
-  await expect(page.locator('article')).toHaveCount(1)
-  await filter.selectOption('travel')
-  await expect(page.getByText('No experiences match')).toBeVisible()
-  await page.goBack()
-  await expect(filter).toHaveValue('')
-  await expect(page.locator('article')).toHaveCount(1)
-  await page.locator('.tabs').getByText('Most liked').click()
-  await expect(page).toHaveURL(new RegExp('sort=top.*q='+name))
-  await expect(page.locator('article')).toHaveCount(1)
-  await page.locator('article .tag').click()
+  await page.locator('.tabs').getByText('Latest').click()
+  await page.locator('article').filter({hasText:name}).locator('.tag').first().click()
   await expect(page).toHaveURL(/tag=technical/)
-  await expect(search).toHaveValue('')
   await expect(page.locator('.found')).toContainText('Technical experiences')
-  await search.fill('techn')
-  await page.getByRole('button',{name:'Search',exact:true}).click()
   await expect(page.locator('article').filter({hasText:name})).toHaveCount(1)
-  for(const width of [320,375,768,1440]){
-    await page.setViewportSize({width,height:800})
-    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
-    const [text,types,go]=await Promise.all([search,filter,page.getByRole('button',{name:'Search',exact:true})].map(x=>x.boundingBox()))
-    expect(text.width).toBeGreaterThan(150)
-    // Nothing overlaps, on one row or two.
-    expect(types.y>=text.y+text.height || types.x>=text.x+text.width).toBe(true)
-    expect(go.x>=types.x+types.width && Math.abs(go.y-types.y)<6).toBe(true)
-    await page.screenshot({path:'test-results/finder-'+width+'.png'})
-  }
+  await page.locator('.tabs').getByText('Most liked').click()
+  await expect(page).toHaveURL(/sort=top.*tag=technical/)
   await page.getByRole('button',{name:'Clear'}).click()
   await expect(page.locator('.found')).toHaveCount(0)
   // Odd addresses still load the feed.
@@ -659,7 +665,8 @@ test('the bell counts new activity and opens it, and each kind can be turned off
     await page.screenshot({path:'test-results/notices-'+width+'.png'})
   }
   await page.locator('.notice').filter({hasText:'commented'}).click()
-  await expect(page).toHaveURL(base+'/post/'+post.id)
+  await expect(page).toHaveURL(new RegExp('/post/'+post.id+'#comment-'))
+  await expect(page.locator('.response.focused')).toContainText('I went through this too')
   await page.goBack()
   await expect(page.locator('.notice')).toHaveCount(3)
   // Something new while the page is open: the bell fetches it.
@@ -672,7 +679,7 @@ test('the bell counts new activity and opens it, and each kind can be turned off
   await page.goto(base+'/u/'+me)
   await page.getByRole('button',{name:'Settings'}).click()
   const dialog=page.getByRole('dialog')
-  await dialog.getByLabel('Comments on my posts').uncheck()
+  await dialog.getByLabel(/Comments on my posts/).uncheck()
   await dialog.getByRole('button',{name:'Save settings'}).click()
   await expect(dialog).toHaveCount(0)
   await bell.click()
@@ -761,4 +768,452 @@ test('settings moves from Create password to Change password after code verifica
   await expect(dialog.getByRole('status')).toContainText('Password created')
   await dialog.getByRole('button',{name:'Change password'}).click()
   await expect(dialog.getByLabel('Current password')).toBeVisible()
+})
+
+test('people are found by name or username from the feed',async({page})=>{
+  const tag=randomUUID().slice(0,8),id=await member(null,'seek_'+tag)
+  await db.query('UPDATE users SET display_name=$2,headline=$3 WHERE id=$1',[id,'Élodie '+tag,'Writes about small towns'])
+  await story(id,'a post by them '+'s'.repeat(90))
+  await page.goto(base)
+  const search=page.getByRole('searchbox',{name:'Search people'})
+  await search.fill('élodie '+tag)
+  await search.press('Enter')
+  await expect(page.locator('.foundPerson')).toHaveCount(1)
+  await expect(page.locator('.foundPerson')).toContainText('Writes about small towns')
+  await expect(page.locator('article')).toHaveCount(0)
+  await expect(page.locator('.found')).toContainText('People matching')
+  for(const width of [320,375,768,1440]){
+    await page.setViewportSize({width,height:800})
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    expect((await search.boundingBox()).width).toBeGreaterThan(150)
+    await page.screenshot({path:'test-results/people-'+width+'.png'})
+  }
+  await page.locator('.foundPerson a').first().click()
+  await expect(page).toHaveURL(base+'/u/seek_'+tag)
+  await page.goBack()
+  await expect(search).toHaveValue('élodie '+tag)
+  await search.fill('nobody'+tag)
+  await page.getByRole('button',{name:'Search',exact:true}).click()
+  await expect(page.locator('.noPeople')).toBeVisible()
+  await page.getByRole('button',{name:'Clear'}).click()
+  await expect(page.locator('article').first()).toBeVisible()
+})
+
+test('a reply reaches the commenter, their Replies tab and the right conversation',async({page,browser})=>{
+  const tag=randomUUID().slice(0,8),writer=await member(null,'host_'+tag),asker=await member(page,'asker_'+tag)
+  await db.query("UPDATE users SET notifications_seen_at=now()-interval '1 minute' WHERE id=$1",[asker])
+  const {rows:[post]}=await story(writer,'a story worth asking about '+'q'.repeat(90))
+  await page.goto(base+'/post/'+post.id)
+  await page.getByLabel('write a comment').fill('How did it end?')
+  await page.getByRole('button',{name:'post comment'}).click()
+  await expect(page.locator('.response')).toHaveCount(1)
+  // The writer answers from another browser, after signing in from the reply button.
+  const other=await browser.newPage({reducedMotion:'reduce',viewport:{width:375,height:760}})
+  const password=randomUUID()
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1',[writer,await server('bcrypt').hash(password,10)])
+  await other.goto(base+'/post/'+post.id)
+  await other.getByRole('button',{name:'reply to @asker_'+tag}).click()
+  const dialog=other.getByRole('dialog')
+  await expect(dialog).toContainText('to reply')
+  await dialog.getByLabel('email').fill('host_'+tag+'@example.invalid')
+  await dialog.getByLabel('password',{exact:true}).fill(password)
+  await dialog.getByRole('button',{name:'sign in',exact:true}).click()
+  const box=other.getByLabel('your reply to @asker_'+tag)
+  await expect(box).toBeFocused()
+  await box.press('Control+v')
+  await expect(other.getByText('pasting is off here')).toBeVisible()
+  await box.fill('We made it home.')
+  // An expired session keeps the words and brings the box back.
+  await db.query('UPDATE users SET session_version=session_version+1 WHERE id=$1',[writer])
+  await other.getByRole('button',{name:'post reply'}).click()
+  await dialog.getByLabel('email').fill('host_'+tag+'@example.invalid')
+  await dialog.getByLabel('password',{exact:true}).fill(password)
+  await dialog.getByRole('button',{name:'sign in',exact:true}).click()
+  await expect(box).toHaveValue('We made it home.')
+  await other.getByRole('button',{name:'post reply'}).click()
+  await expect(other.locator('.replies .response')).toHaveText(/We made it home\./)
+  await expect(other.locator('.commentButton')).toContainText('(2)')
+  for(const width of [320,768,1440]){
+    await other.setViewportSize({width,height:800})
+    expect(await other.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    await other.screenshot({path:'test-results/replies-'+width+'.png'})
+  }
+  await page.goto(base+'/notifications')
+  await expect(page.locator('.notice')).toContainText('replied to your comment')
+  await page.locator('.notice').click()
+  await expect(page.locator('.response.focused')).toContainText('We made it home.')
+  await page.goto(base+'/u/asker_'+tag)
+  await page.locator('.viewTabs').getByText('Replies').click()
+  await expect(page.locator('.replyItem')).toHaveCount(1)
+  await expect(page.locator('.replyItem')).toContainText('replied to you')
+  await expect(page.locator('.replyItem')).toContainText('How did it end?')
+  await page.screenshot({path:'test-results/replies-tab.png'})
+  await page.getByRole('button',{name:'Your comments'}).click()
+  await expect(page.locator('.replyItem')).toContainText('Reply to @host_'+tag)
+  // Deleting the comment leaves the reply under a placeholder.
+  await page.goto(base+'/post/'+post.id)
+  page.once('dialog',d=>d.accept())
+  await page.getByRole('button',{name:'delete comment'}).click()
+  await expect(page.getByText('This comment isn’t available.')).toBeVisible()
+  await expect(page.locator('.replies .response')).toHaveCount(1)
+  await other.close()
+})
+
+test('a correct code never flashes an error, however slowly the site reloads',async({page})=>{
+  const name='code_'+randomUUID().slice(0,8),id=await member(null,name)
+  await page.route('**/api/auth/login',route=>route.fulfill({status:202,json:{purpose:'login',challenge_id:randomUUID()}}))
+  await page.route('**/api/auth/verify',route=>route.fulfill({json:{user:{id,username:name}}}))
+  await page.goto(base)
+  await page.locator('.login').first().click()
+  const dialog=page.getByRole('dialog')
+  await dialog.getByLabel('email').fill(name+'@example.invalid')
+  await dialog.getByLabel('password',{exact:true}).fill('password1')
+  await dialog.getByRole('button',{name:'sign in',exact:true}).click()
+  await dialog.getByLabel('verification code').fill('123456')
+  // Everything the form shows from here until the new page arrives.
+  // Sent out as it happens, because checks wait while a page is loading.
+  const seen=[]
+  await page.exposeFunction('note',text=>{seen.push(text)})
+  await page.evaluate(()=>{
+    const note=()=>window.note(document.querySelector('dialog')?.innerText??'')
+    new MutationObserver(note).observe(document.querySelector('dialog'),{subtree:true,childList:true,characterData:true,attributes:true})
+  })
+  let arrived=0
+  await page.route(base+'/',async route=>{
+    await new Promise(r=>setTimeout(r,2500))
+    arrived=seen.length
+    await route.continue()
+  })
+  await dialog.getByRole('button',{name:'verify and continue'}).click()
+  await expect.poll(()=>arrived,{timeout:9000}).toBeGreaterThan(0)
+  expect(seen.at(-1)).toContain('Opening Scarr')
+  expect(seen.join('\n').replaceAll(name+'@example.invalid','')).not.toMatch(/try again|invalid|incorrect|expired/i)
+  await expect(dialog).toHaveCount(0)
+})
+
+test('pauses are measured, punctuated and scored, and listening survives a silence',async({page})=>{
+  await page.addInitScript(()=>{
+    // Behaves like Chrome: words arrive one by one and it stops by itself after a silence.
+    const sessions=[
+      [[0,'i'],[250,'i walked'],[300,'i walked home'],[200,'i walked home',true],[1500,null]],
+      [[600,'yeah'],[200,'yeah yeah'],[250,'yeah yeah it was'],[250,'yeah yeah it was a'],[1100,'yeah yeah it was a long'],[300,'yeah yeah it was a long road'],[200,'yeah yeah it was a long road',true]]
+    ]
+    let turn=0
+    window.SpeechRecognition=class {
+      async start(){
+        window.starts=(window.starts||0)+1
+        for(const [wait,transcript,isFinal=false] of sessions[turn++]??[]){
+          await new Promise(r=>setTimeout(r,wait))
+          if(transcript===null){this.onerror({error:'no-speech'});this.onend();return}
+          this.onresult({results:[{0:{transcript},isFinal}]})
+        }
+      }
+      stop(){this.onend()}
+      abort(){}
+    }
+  })
+  await member(page,'talk_'+randomUUID().slice(0,8))
+  await page.goto(base+'/write')
+  const area=page.getByRole('textbox',{name:'your experience'})
+  await expect(area).toHaveAttribute('spellcheck','true')
+  await page.getByRole('button',{name:'dictate'}).click()
+  await expect(area).toHaveValue(/long road$/,{timeout:12000})
+  expect(await page.evaluate(()=>window.starts)).toBe(2)
+  await expect(page.locator('.feedback')).not.toContainText('couldn’t hear')
+  await page.getByRole('button',{name:'stop'}).click()
+  await expect(area).toHaveValue('I walked home. Yeah yeah it was a long road.')
+  // Correcting one word from the spelling menu is allowed. Replacing a sentence is not.
+  await area.evaluate(el=>{el.setSelectionRange(2,8);document.execCommand('insertText',false,'wandered')})
+  await expect(area).toHaveValue('I wandered home. Yeah yeah it was a long road.')
+  await area.press('End')
+  await area.pressSequentially(' It rained the whole way and my shoes never recovered.')
+  const request=page.waitForRequest(r=>r.url().endsWith('/api/posts') && r.method()==='POST')
+  await page.getByRole('button',{name:'publish'}).click()
+  const sent=(await request).postDataJSON()
+  expect(sent.voice_log.reduce((n,[,w])=>n+w,0)).toBe(10)
+  expect(sent.voice_log.filter(([gap])=>gap>=900).length).toBe(2)
+  await expect(page).toHaveURL(/\/post\//)
+  await expect(page.locator('.score')).toHaveText(/^written & spoken: [1-5]\.\d\d \/ 5$/)
+  await page.screenshot({path:'test-results/voice-score.png'})
+})
+
+test('headline and About refuse pasting and show an example',async({page})=>{
+  const name='bio_'+randomUUID().slice(0,8)
+  await member(page,name)
+  await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:base})
+  await page.goto(base+'/u/'+name)
+  await page.getByRole('button',{name:'Edit profile'}).click()
+  const dialog=page.getByRole('dialog')
+  await page.evaluate(()=>navigator.clipboard.writeText('Written by something else'))
+  for(const label of ['Headline','About']){
+    const field=dialog.getByRole('textbox',{name:label,exact:true})
+    await expect(field).toHaveAccessibleDescription(/^Example: /)
+    await field.focus()
+    await page.keyboard.press('Control+v')
+    await expect(field).toHaveValue('')
+    await expect(dialog.getByText('Pasting is off here')).toHaveCount(1)
+    await field.evaluate(el=>document.execCommand('insertText',false,'generated '.repeat(8)))
+    await expect(field).toHaveValue('')
+    await field.pressSequentially('My own words')
+    await expect(field).toHaveValue('My own words')
+    await expect(dialog.getByText('Pasting is off here')).toHaveCount(0)
+  }
+  await page.setViewportSize({width:320,height:720})
+  expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true)
+  await dialog.getByLabel('Headline',{exact:true}).scrollIntoViewIfNeeded()
+  await page.screenshot({path:'test-results/headline-320.png'})
+  await dialog.getByText('Save profile').click()
+  await expect(page.locator('.headline')).toHaveText('My own words')
+})
+
+test('the profile snapshot shows, links, downloads and previews for other sites',async({page,request})=>{
+  const name='snap_'+randomUUID().slice(0,8),id=await member(page,name)
+  await db.query("UPDATE users SET display_name='Lakshmi Narayana',theme='ocean' WHERE id=$1",[id])
+  await page.goto(base+'/u/'+name)
+  await page.getByRole('button',{name:'Snapshot'}).click()
+  const dialog=page.getByRole('dialog'),card=dialog.locator('.snapshotCard')
+  await expect(card).toHaveAttribute('data-ready','true')
+  await expect(card.getByRole('link')).toHaveAttribute('href',base+'/u/'+name)
+  await expect(card.getByRole('img')).toHaveAccessibleName(/0 appreciations, 0 followers, 0 posts/)
+  for(const width of [320,768,1440]){
+    await page.setViewportSize({width,height:860})
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true)
+    await page.screenshot({path:'test-results/snapshot-'+width+'.png'})
+  }
+  const saved=page.waitForEvent('download')
+  await dialog.getByRole('button',{name:'Download picture'}).click()
+  const file=await saved
+  expect(file.suggestedFilename()).toBe('scarr-'+name+'.png')
+  await file.saveAs('test-results/snapshot-card.png')
+  await expect(dialog.getByRole('link',{name:/LinkedIn/})).toHaveAttribute('href','https://www.linkedin.com/sharing/share-offsite/?url='+encodeURIComponent(base+'/u/'+name))
+  // What LinkedIn reads: no cookies, a full address and a real picture.
+  const html=await (await request.get(base+'/u/'+name)).text()
+  const image=/<meta property="og:image" content="([^"]+)"/.exec(html)[1].replaceAll('&amp;','&')
+  expect(image.startsWith(base+'/u/'+name+'/opengraph-image')).toBe(true)
+  expect(html).toContain('Lakshmi Narayana (@'+name+') on Scarr')
+  const picture=await request.get(image)
+  expect(picture.headers()['content-type']).toBe('image/png')
+  expect(picture.headers()['cache-control']).toContain('max-age=600')
+  const {writeFileSync}=await import('node:fs')
+  writeFileSync('test-results/link-preview.png',await picture.body())
+  // The same with a real photo and cover, added the way a member adds them.
+  const paint=colours=>page.evaluate(async([a,b])=>{
+    const c=new OffscreenCanvas(900,900),x=c.getContext('2d')
+    x.fillStyle=a;x.fillRect(0,0,900,900);x.fillStyle=b;x.fillRect(0,450,900,450)
+    return [...new Uint8Array(await (await c.convertToBlob({type:'image/png'})).arrayBuffer())]
+  },colours)
+  const photo=Buffer.from(await paint(['#1166cc','#1166cc'])),cover=Buffer.from(await paint(['#22aa55','#22aa55']))
+  await page.goto(base+'/u/'+name)
+  await page.getByRole('button',{name:'Edit profile'}).click()
+  await dialog.getByLabel('Change photo').setInputFiles({name:'photo.png',mimeType:'image/png',buffer:photo})
+  await dialog.getByLabel('Change cover').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:cover})
+  await dialog.getByText('Save profile').click()
+  await expect(dialog).toHaveCount(0)
+  await page.getByRole('button',{name:'Snapshot'}).click()
+  await expect(card).toHaveAttribute('data-ready','true')
+  const near=(got,want)=>got.forEach((v,i)=>expect(Math.abs(v-want[i])).toBeLessThan(14))
+  const pixel=(x,y)=>card.locator('canvas').evaluate((c,[x,y])=>[...c.getContext('2d').getImageData(x,y,1,1).data].slice(0,3),[x,y])
+  near(await pixel(540,440),[0x11,0x66,0xcc])
+  near(await pixel(60,60),[0x22,0xaa,0x55])
+  const withPhoto=await request.get(image+'2')
+  expect(withPhoto.status()).toBe(200)
+  const body=await withPhoto.body()
+  writeFileSync('test-results/link-preview-photo.png',body)
+  near(await page.evaluate(async bytes=>{
+    const bitmap=await createImageBitmap(new Blob([new Uint8Array(bytes)])),c=new OffscreenCanvas(1200,630),x=c.getContext('2d')
+    x.drawImage(bitmap,0,0);return [...x.getImageData(190,315,1,1).data].slice(0,3)
+  },[...body]),[0x11,0x66,0xcc])
+  await db.query("UPDATE users SET display_name='లక్ష్మి' WHERE id=$1",[id])
+  const other=await request.get(image)
+  expect(other.status()).toBe(200)
+  writeFileSync('test-results/link-preview-telugu.png',await other.body())
+  expect((await request.get(base+'/u/nobody_zz9/opengraph-image')).status()).toBe(404)
+})
+
+test.describe('opening animation',()=>{
+  test.use({contextOptions:{reducedMotion:'no-preference'}})
+  test('plays once per visit, lands beside the logo and can be skipped',async({page,browser})=>{
+    for(const width of [375,1280]){
+      const context=await browser.newContext({viewport:{width,height:800}}),view=await context.newPage()
+      await view.goto(base,{waitUntil:'commit'})
+      await expect(view.locator('.intro p')).toBeVisible()
+      // Stop the clock at chosen moments so pictures do not depend on this computer's speed.
+      const at=ms=>view.evaluate(ms=>{for(const a of document.getAnimations()){a.pause();a.currentTime=ms}},ms)
+      for(const ms of [350,700,950,1400,1850]){
+        await at(ms)
+        await view.screenshot({path:'test-results/intro-'+width+'-'+ms+'.png'}).catch(()=>{})
+      }
+      await expect(view.locator('html')).not.toHaveAttribute('data-intro',/./,{timeout:4000})
+      await expect(view.locator('.intro')).toBeHidden()
+      await expect(view.locator('header .nib')).toHaveCSS('opacity','1')
+      await view.reload()
+      await expect(view.locator('.intro')).toBeHidden()
+      await context.close()
+    }
+    await page.addInitScript(()=>{const old=window.setTimeout;window.setTimeout=(f,ms,...a)=>old(f,ms===2050?60000:ms,...a)})
+    await page.goto(base)
+    const target=await page.evaluate(()=>{
+      for(const a of document.getAnimations()){a.pause();if(a.animationName==='introPen')a.currentTime=1900}
+      const middle=el=>{const r=el.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,r.height]}
+      return [middle(document.querySelector('.introPen')),middle(document.querySelector('header .nib'))]
+    })
+    target[0].forEach((value,i)=>expect(Math.abs(value-target[1][i])).toBeLessThan(2))
+    await page.mouse.click(600,400)
+    await expect(page.locator('.intro')).toBeHidden()
+    await expect(page).toHaveURL(base+'/')
+  })
+})
+
+test('sign-in says whether the password or the account is the problem',async({page})=>{
+  const name='google_'+randomUUID().slice(0,8),email=name+'@example.invalid'
+  const id=await member(null,name)
+  await db.query('UPDATE users SET password_hash=null,google_sub=$2 WHERE id=$1',[id,randomUUID()])
+  await page.route('**/api/auth/options',route=>route.fulfill({json:{email_ready:true,client_id:null}}))
+  await page.setViewportSize({width:320,height:700})
+  await page.goto(base)
+  await page.locator('.login').first().click()
+  const dialog=page.getByRole('dialog')
+  async function attempt(address){
+    await dialog.getByLabel('email').fill(address)
+    await dialog.getByLabel('password',{exact:true}).fill('not-the-password')
+    await dialog.getByRole('button',{name:'sign in',exact:true}).click()
+  }
+  // Signed up with Google, so there is no password yet.
+  await attempt(email)
+  await expect(dialog.getByRole('alert')).toHaveText('Email or password is incorrect.')
+  await expect(dialog.getByRole('button',{name:'Sign up',exact:true})).toHaveCount(0)
+  await page.screenshot({path:'test-results/signin-wrong-320.png'})
+  await dialog.getByRole('button',{name:'Change password'}).click()
+  await expect(dialog.getByRole('heading')).toHaveText('change your password')
+  await expect(dialog.getByLabel('email')).toHaveValue(email)
+  await dialog.getByText('back to sign in').click()
+  await attempt('nobody_'+email)
+  await expect(dialog.getByRole('alert')).toHaveText('No account exists with this email. Sign up to create one.')
+  await expect(dialog.getByRole('button',{name:'Change password'})).toHaveCount(0)
+  expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true)
+  await page.screenshot({path:'test-results/signin-none-320.png'})
+  await dialog.getByRole('button',{name:'Sign up',exact:true}).click()
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await chooseNames(dialog,name+'x')
+  await expect(dialog.getByLabel('email')).toHaveValue('nobody_'+email)
+  // Signing up with an address that is taken leads back to signing in.
+  await dialog.getByLabel('email').fill(email)
+  await dialog.getByLabel('new password').fill('password1')
+  await dialog.getByLabel('confirm password').fill('password1')
+  await dialog.getByRole('button',{name:'email me a code'}).click()
+  await expect(dialog.getByRole('alert')).toContainText('already exists')
+  await expect(dialog.getByRole('button',{name:'Change password'})).toBeVisible()
+  // A lost connection is explained in plain words.
+  await page.route('**/api/auth/login',route=>route.abort())
+  await attempt(email)
+  await expect(dialog.getByRole('alert')).toContainText('check your connection')
+})
+
+test('a password created in another tab turns Create into Change, and usernames stay fixed',async({page})=>{
+  const name='tabs_'+randomUUID().slice(0,8)
+  const id=await member(page,name)
+  await db.query('UPDATE users SET password_hash=null,google_sub=$2 WHERE id=$1',[id,randomUUID()])
+  await page.goto(base+'/u/'+name)
+  await page.getByRole('button',{name:'Edit profile'}).click()
+  const dialog=page.getByRole('dialog')
+  await expect(dialog.getByLabel(/^Username/)).toBeDisabled()
+  await expect(dialog.getByLabel(/^Username/)).toHaveValue(name)
+  await dialog.getByLabel(/^Name/).fill('A New Name')
+  await dialog.getByText('Save profile').click()
+  await expect(page.locator('h1')).toHaveText('A New Name')
+  await expect(page).toHaveURL(base+'/u/'+name)
+  await page.locator('.profileActions').getByText('Settings').click()
+  await dialog.getByRole('button',{name:'Create password'}).click()
+  await db.query("UPDATE users SET password_hash='test' WHERE id=$1",[id])
+  await dialog.getByLabel(/New password/).fill('password1')
+  await dialog.getByLabel('Confirm password').fill('password1')
+  await dialog.getByText('Send verification code').click()
+  await expect(dialog.getByRole('heading',{name:'Change password'})).toBeVisible()
+  await expect(dialog.getByLabel('Current password')).toBeVisible()
+  await dialog.getByText('Back to settings').click()
+  await expect(dialog.getByRole('button',{name:'Change password'})).toBeVisible()
+  await expect(dialog.getByRole('button',{name:'Create password'})).toHaveCount(0)
+})
+
+test('a post can be corrected for 30 minutes without touching the draft',async({page})=>{
+  const name='edit_'+randomUUID().slice(0,8)
+  const id=await member(page,name)
+  const body=name+' rode the first bus to town and forgot the lunch box on the seat beside the window again.'
+  const {rows:[post]}=await story(id,body)
+  await page.setViewportSize({width:320,height:720})
+  await page.goto(base+'/write')
+  await page.getByRole('textbox',{name:'your experience'}).pressSequentially('an unfinished draft')
+  await page.waitForTimeout(400)
+  await page.goto(base+'/?sort=latest')
+  const card=page.locator('article').filter({hasText:name}).first()
+  await expect(card.getByRole('button',{name:'edit',exact:true})).toBeVisible()
+  await card.locator('.body a').click()
+  await expect(page).toHaveURL(/\/post\//)
+  await page.getByRole('button',{name:'edit',exact:true}).click()
+  const dialog=page.getByRole('dialog')
+  const area=dialog.getByRole('textbox',{name:'your experience'})
+  const save=dialog.getByRole('button',{name:'save changes'})
+  await expect(area).toHaveValue(body)
+  await expect(save).toBeDisabled()
+  await expect(dialog).toContainText(/You can save changes for (29|30) more minutes/)
+  await area.press('Control+v')
+  await expect(dialog.getByRole('alert')).toContainText('Pasting is off')
+  await area.press('Control+End')
+  await area.pressSequentially(' A kind driver kept it.')
+  await dialog.getByRole('button',{name:'+ Add tag'}).click()
+  await dialog.getByRole('button',{name:'Travel',exact:true}).click()
+  await dialog.getByRole('button',{name:'Done'}).click()
+  expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true)
+  await page.screenshot({path:'test-results/edit-320.png'})
+  // Leaving by accident asks first.
+  page.once('dialog',d=>d.dismiss())
+  await page.keyboard.press('Escape')
+  await expect(area).toHaveValue(body+' A kind driver kept it.')
+  // An expired session keeps the changes until the writer is back.
+  const cookies=await page.context().cookies()
+  await page.context().clearCookies()
+  await save.click()
+  await expect(page.getByText('your session expired')).toBeVisible()
+  await page.context().addCookies(cookies)
+  await page.reload()
+  await expect(area).toHaveValue(body+' A kind driver kept it.')
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('article .body')).toHaveText(body+' A kind driver kept it.')
+  await expect(page.locator('article .tag')).toHaveText('Travel')
+  await page.goBack()
+  await expect(page.locator('article').filter({hasText:name}).first()).toContainText('A kind driver kept it.')
+  await page.goto(base+'/write')
+  await expect(page.getByRole('textbox',{name:'your experience'})).toHaveValue('an unfinished draft')
+  // Time is up while the editor is open: the server refuses and the text stays.
+  await page.goto(base+'/post/'+post.id)
+  await page.getByRole('button',{name:'edit',exact:true}).click()
+  await db.query("UPDATE posts SET created_at=now()-interval '31 minutes' WHERE id=$1",[post.id])
+  await area.press('Control+End')
+  await area.pressSequentially(' Late.')
+  await save.click()
+  await expect(dialog.getByRole('alert')).toContainText('30 minutes')
+  await expect(area).toHaveValue(/Late\.$/)
+  page.once('dialog',d=>d.accept())
+  await dialog.getByRole('button',{name:'cancel'}).click()
+  await page.reload()
+  await expect(page.getByRole('button',{name:'delete',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'edit',exact:true})).toHaveCount(0)
+})
+
+test('choosing a tab again refreshes like counts, and pages refuse to be framed',async({page,request})=>{
+  const name='fresh_'+randomUUID().slice(0,8)
+  const id=await member(page,name)
+  const {rows:[post]}=await story(id,name+' counts '+'c'.repeat(90))
+  await page.goto(base+'/?sort=latest')
+  const card=page.locator('article').filter({hasText:name})
+  await expect(card.getByRole('button',{name:'like (0)'})).toBeVisible()
+  const fan=await member(null,name+'f')
+  await db.query('INSERT INTO likes(post_id,user_id) VALUES($1,$2)',[post.id,fan])
+  await page.locator('.tabs').getByText('Latest').click()
+  await expect(card.getByRole('button',{name:'like (1)'})).toBeVisible()
+  const headers=(await request.get(base+'/')).headers()
+  expect(headers['x-frame-options']).toBe('DENY')
+  expect((await request.get(base+'/api/posts')).headers()['x-frame-options']).toBe('SAMEORIGIN')
 })

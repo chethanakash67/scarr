@@ -11,7 +11,6 @@ header,.panel,article,.toolbar,.writer,dialog{background:#fffefa}
 .initial.ink2:not(.mine .initial,.account .initial){background:#f3e7cd;color:#775322}
 .initial.ink0:not(.mine .initial,.account .initial){background:#eee3da;color:#654733}
 .initial.ink3:not(.mine .initial,.account .initial){background:#f5ded4;color:#803829}
-.breakdown{background:#f8f1e8;color:var(--ink)}
 .actions .score{border-color:var(--line)}
 .about{color:var(--quiet)}
 input,textarea,select{border-color:#d4c9bc;background:#fffefa}

@@ -301,6 +301,23 @@ test('password signup, Google linking, recovery and admin OTP moderation',async(
       assert.match((await agent()('forgot',{email:other},429)).error,/hour/)
       await db.query("UPDATE email_challenges SET window_started_at=now()-interval '61 minutes' WHERE email_key=$1",[other])
       await agent()('forgot',{email:other},202)
+      // Each reason has its own answer, so the site can offer the right next step.
+      const unknown='nobody'+gmail,visitor=agent()
+      assert.equal((await visitor('login',{email:unknown,password},404)).code,'no_account')
+      assert.equal((await visitor('forgot',{email:unknown},404)).code,'no_account')
+      assert.equal((await visitor('login',{email:legacy,password:'wrong-pass'},401)).code,'wrong_password')
+      // A member who only uses Google changes their password to get a first one.
+      await db.query('UPDATE users SET password_hash=NULL WHERE email_key=$1',[legacy])
+      assert.equal((await visitor('login',{email:legacy,password},401)).code,'wrong_password')
+      assert.equal((await visitor('signup',{email:legacy,...body,username:'again_'+tag},409)).code,'account_exists')
+      const mails=sent.size
+      const first=await visitor('forgot',{email:legacy.toUpperCase()},202)
+      assert.equal(sent.size,mails+1)
+      assert.equal(targets.get(first.challenge_id),legacy)
+      await visitor('verify',{...first,code:sent.get(first.challenge_id),password,confirm_password:password})
+      await visitor('login',{email:legacy,password})
+      const now=await visitor('/me/settings')
+      assert.deepEqual([now.password_set,now.google_connected],[true,true])
     }finally{last.listener.close()}
   }finally{
     globalThis.fetch=realFetch

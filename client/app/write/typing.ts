@@ -1,7 +1,9 @@
 type Kind='c'|'s'|'b'|'d'|'n'|'p'|'f'|'g'
-export type Draft={body:string,keystroke_log:[number,Kind][],used_voice:boolean,last:number,had_voice?:boolean,tag?:string}
+export type Draft={body:string,keystroke_log:[number,Kind][],used_voice:boolean,last:number,had_voice?:boolean,tag?:string,tags?:string[],voice_log?:[number,number][],cleared_log?:[number,number][]}
 export const empty=():Draft=>({body:'',used_voice:false,keystroke_log:[],last:0})
-export const blocked=/^(insertFromPaste|insertFromDrop|insertReplacementText|insertFromYank)/
+export const blocked=/^(insertFromPaste|insertFromDrop|insertFromYank)/
+// Choosing a correction from the browser's spelling menu. A rewritten sentence is not one.
+export const correction=(text:string)=>[...text].length<=30 && text.trim().split(/\s+/).length<=3
 export const pasteShortcut=(e:{key:string,ctrlKey:boolean,metaKey:boolean,shiftKey:boolean})=>
   ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='v') || (e.shiftKey && e.key==='Insert')
 
@@ -21,6 +23,7 @@ export function pasted(prev:string,next:string,inputType?:string){
   // speech. Count only what that adds.
   if(inputType==='insertCompositionText')return [...next].length-[...prev].length>burst
   const {start,b}=change(prev,next)
+  if(inputType==='insertReplacementText')return !correction(next.slice(start,b))
   return [...next.slice(start,b)].length>burst
 }
 
@@ -35,17 +38,18 @@ export function record(d:Draft,kind:Kind,now=Date.now()){
 export function edit(d:Draft,next:string,inputType:string){
   const {start,a,b}=change(d.body,next)
   if(a>start)record(d,inputType?.includes('Forward')?'d':'b')
-  for(const ch of next.slice(start,b))record(d,ch==='\n'?'n':'.!?'.includes(ch)?'s':'c')
+  // Undo and redo bring back text that was logged when it was first typed or spoken.
+  if(!inputType?.startsWith('history'))for(const ch of next.slice(start,b))record(d,ch==='\n'?'n':'.!?'.includes(ch)?'s':'c')
   d.body=next
   // Nothing dictated is left once the text is gone. The typing log stays.
-  if(!next.trim()){d.had_voice||=d.used_voice;d.used_voice=false}
+  if(!next.trim()){
+    d.had_voice||=d.used_voice;d.used_voice=false
+    // Speech that was deleted must not count towards what is said next.
+    if(d.voice_log?.length){d.cleared_log=d.voice_log;d.voice_log=[]}
+  }
   // Undo can bring dictated words back, and the marker with them.
-  else if(d.had_voice && inputType?.startsWith('history') && b>start)d.used_voice=true
-}
-export function dictate(d:Draft,words:string){
-  const next=d.body+(/\S$/.test(d.body)?' ':'')+words
-  if([...next].length>5000)return false
-  d.body=next
-  d.used_voice=true
-  return true
+  else if(d.had_voice && inputType?.startsWith('history') && b>start){
+    d.used_voice=true
+    if(d.cleared_log){d.voice_log=[...d.cleared_log,...(d.voice_log??[])].slice(0,6000);delete d.cleared_log}
+  }
 }

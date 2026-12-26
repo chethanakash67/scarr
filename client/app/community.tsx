@@ -2,14 +2,14 @@
 import Link from 'next/link'
 import {useEffect,useState,useRef,type FormEvent} from 'react'
 import {usePathname} from 'next/navigation'
-import {api,type User,type Profile,type Post} from './model'
+import {api,type User,type Profile} from './model'
 import {Icon,Modal,useSession} from './shell'
 
 import {Cover,Glyph} from './profile-art'
 import {ProfileSettings} from './profile-editor'
 import {AdminPanel} from './admin'
-import {MemberSafety,Report,Unblock} from './safety'
-import {pasted,pasteShortcut} from './write/typing'
+import {MemberSafety,Unblock} from './safety'
+import {Snapshot} from './snapshot'
 
 export function Initial({name,id,version}:{name:string,id?:string,version?:string|null}){
   const image=version && id?'/api/avatars/'+id+'/'+version:null
@@ -133,7 +133,7 @@ function Appreciate({p}:{p:Profile}){
 export function ProfileCard({profile,side=false,onEdit,onPosts}:{profile:Profile,side?:boolean,onEdit?:()=>void,onPosts?:()=>void}){
   const {changes,user}=useSession()
   const [deleting,setDeleting]=useState(false)
-  const [dialog,setDialog]=useState<'settings'|'admin'|null>(null)
+  const [dialog,setDialog]=useState<'settings'|'admin'|'snapshot'|null>(null)
   const [copied,setCopied]=useState(false)
   const [list,setList]=useState<ListKind|null>(null)
   const p=changes[profile.id]??profile
@@ -160,7 +160,8 @@ export function ProfileCard({profile,side=false,onEdit,onPosts}:{profile:Profile
         <Portrait p={p}/>
         <div className="profileActions">
           {own?<><button className="primary" onClick={onEdit}><Icon name="write"/>Edit profile</button>
-            <button onClick={()=>setDialog('settings')}><Icon name="sliders"/>Settings</button></>:
+            <button onClick={()=>setDialog('settings')}><Icon name="sliders"/>Settings</button>
+            <button onClick={()=>setDialog('snapshot')}><Glyph name="camera"/>Snapshot</button></>:
             p.blocked_by_me?<Unblock person={p} done={()=>location.reload()}/>:<><Follow person={p}/><Appreciate p={p}/></>}
           <button aria-label="Share profile" title="Share profile" onClick={share}><Icon name="link"/>{copied?'Copied':'Share'}</button>
         </div>
@@ -175,7 +176,7 @@ export function ProfileCard({profile,side=false,onEdit,onPosts}:{profile:Profile
         {p.website && <a href={p.website} target="_blank" rel="nofollow noopener noreferrer"><Icon name="link"/>{p.website.replace(/^https?:\/\//i,'')}</a>}
         {p.birthday && <span><Glyph name="cake"/>{p.birthday}</span>}
         <span><Glyph name="date"/>Joined {joined}</span>
-        {p.average_score!==null && <span>{p.average_score} avg. typing score</span>}
+        {p.average_score!==null && <span>{p.average_score.toFixed(2)} / 5 avg. score</span>}
       </div>
       {!own && <MemberSafety person={p}/>}
     </>}
@@ -188,6 +189,7 @@ export function ProfileCard({profile,side=false,onEdit,onPosts}:{profile:Profile
     {side && <div className="shortcuts"><Link href={path}>View profile <Icon name="arrow"/></Link>
       <button onClick={()=>setDialog('settings')}><Icon name="sliders"/>Settings</button></div>}
     {dialog==='settings' && <ProfileSettings close={()=>setDialog(null)}/>}
+    {dialog==='snapshot' && <Snapshot person={p} close={()=>setDialog(null)}/>}
     {dialog==='admin' && <AdminPanel close={()=>setDialog(null)}/>}
     {user?.is_admin && <div className="moderation">
       {(side || own) && <button onClick={()=>setDialog('admin')}>admin · manage accounts <Icon name="arrow"/></button>}
@@ -235,7 +237,7 @@ function Writers(){
         <Follow person={p}/>
       </div>)}
     </section>}
-    <section className="panel explain"><h2>typed by hand</h2><p>Tap a score to see the rhythm, edits and pauses behind a post. Voice-assisted posts are marked separately.</p></section>
+    <section className="panel explain"><h2>in their own words</h2><p>Posts here are typed or spoken, not pasted. The score out of 5 shows how naturally each one was made.</p></section>
   </aside>
 }
 
@@ -246,95 +248,4 @@ export function Columns({children}:{children:React.ReactNode}){
   return <div className="columns">
     <MyProfile/><main>{children}</main><Writers/>
   </div>
-}
-
-type Reply={display_name:string|null,id:string,body:string,user_id:string,username:string,created_at:string}
-type Thread={comments:Reply[],next_cursor:string|null,total:number}
-export function Comments({post,count,onCount,single}:{post:Post,count:number,onCount:(n:number)=>void,single:boolean}){
-  const {user,signIn}=useSession()
-  const [items,setItems]=useState<Reply[]>([])
-  const [body,setBody]=useState('')
-  const [cursor,setCursor]=useState<string|null>(null)
-  const [loading,setLoading]=useState(true)
-  const [saving,setSaving]=useState(false)
-  const [problem,setProblem]=useState('')
-  const [hint,setHint]=useState('')
-  const [failed,setFailed]=useState(false)
-  const textarea=useRef<HTMLTextAreaElement>(null)
-  const endpoint='/posts/'+post.id+'/comments'
-  const key='longhand:reply:'+post.id
-  async function load(next:string|null){
-    setProblem('');setFailed(false);setLoading(true)
-    try{
-      const data=await api<Thread>(endpoint+(next?'?cursor='+encodeURIComponent(next):''))
-      setItems(prev=>next?[...prev,...data.comments]:data.comments)
-      onCount(data.total);setCursor(data.next_cursor)
-    }catch(e){setProblem((e as Error).message);setFailed(true)}
-    finally{setLoading(false)}
-  }
-  useEffect(()=>{void load(null)},[endpoint])
-  useEffect(()=>{
-    if(!user)return
-    try{setBody(sessionStorage.getItem(key+':'+user.id)??'')}catch{}
-    if(single && location.hash==='#reply'){
-      textarea.current?.focus()
-      textarea.current?.scrollIntoView({block:'center'})
-    }
-  },[key,user,single])
-  function login(){signIn({kind:'comment',id:post.id})}
-  async function submit(e:FormEvent){
-    e.preventDefault()
-    if(!body.trim() || saving || loading || !user)return
-    setSaving(true);setProblem('')
-    try{
-      const added=await api<Reply>(endpoint,'POST',{body:body.trim()})
-      setItems(old=>[added,...old]);onCount(count+1);setBody('')
-      try{sessionStorage.removeItem(key+':'+user.id)}catch{}
-    }catch(e){
-      if((e as {status:number}).status===401){
-        try{sessionStorage.setItem(key+':'+user.id,body)}catch{}
-        login()
-      } else setProblem((e as Error).message)
-    }finally{setSaving(false)}
-  }
-  async function remove(id:string){
-    if(!window.confirm('delete this comment?'))return
-    setSaving(true);setProblem('')
-    try{
-      await api(endpoint+'/'+id,'DELETE')
-      setItems(old=>old.filter(c=>c.id!==id));onCount(Math.max(0,count-1))
-    }catch(e){
-      if((e as {status:number}).status===401)signIn({kind:'login'})
-      else setProblem((e as Error).message)
-    }
-    finally{setSaving(false)}
-  }
-  const length=[...body].length
-  function refuse(e:{preventDefault():void}){e.preventDefault();setHint('pasting is off here, just type it out')}
-  return <section className="thread" aria-label="comments">
-    {user?<form className="reply" onSubmit={submit}>
-      <textarea id={single?'reply':undefined} ref={textarea} rows={2} aria-label="write a comment" placeholder="write a comment…"
-        value={body} disabled={saving} onPaste={refuse} onDrop={refuse} onDragOver={e=>e.preventDefault()} onKeyDown={e=>{if(pasteShortcut(e))refuse(e)}}
-        onChange={e=>{
-          if(pasted(body,e.target.value,(e.nativeEvent as InputEvent).inputType)){refuse(e);return}
-          setHint('')
-          if([...e.target.value].length<=1000)setBody(e.target.value)
-        }}/>
-      {hint && <p role="status" className="muted">{hint}</p>}
-      <div className="row"><small>{length} / 1000</small>
-        <button className="primary" disabled={loading || saving || failed || !body.trim()}>post comment</button>
-      </div>
-    </form>:<button className="prompt" onClick={login}><Icon name="comment"/>sign in or sign up to comment</button>}
-    {problem && <p role="alert">{problem}</p>}
-    {!items.length && !loading && !failed && <p className="muted">no comments yet</p>}
-    {items.map(c=><div key={c.id} className="response">
-      <Link href={'/u/'+c.username}>{c.display_name} @{c.username}</Link>
-      <time dateTime={c.created_at}>{new Date(c.created_at).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</time>
-      {(c.user_id===user?.id || user?.is_admin) && <button disabled={saving || loading} onClick={()=>remove(c.id)}>delete comment</button>}
-      {c.user_id!==user?.id && <Report kind="comment" id={c.id}/>}
-      <p dir="auto">{c.body}</p>
-    </div>)}
-    {loading && <p role="status">loading comments…</p>}
-    {(cursor||failed) && <button disabled={loading || saving} onClick={()=>load(cursor)}>{failed?'try again':'older comments'}</button>}
-  </section>
 }

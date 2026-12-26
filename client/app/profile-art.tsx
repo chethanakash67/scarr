@@ -21,16 +21,20 @@ export function Glyph({name,fill=false,size=16}:{name:keyof typeof paths,fill?:b
     stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>
 }
 
+/** The landscape, back to front: path, colour and opacity. The profile snapshot draws it too. */
+export const hills=[
+  ['M0 93Q95 45 190 88T360 99Q426 73 518 111T675 125Q760 98 848 124T1010 92Q1100 39 1200 64V240H0Z','light',.72],
+  ['M0 75C135 100 212 200 422 123S655 185 813 142S1020 67 1200 112V240H0Z','shade',.40],
+  ['M0 93C178 88 295 220 505 158S708 118 842 156S1024 116 1200 80V240H0Z','shade',.52],
+  ['M0 132Q135 102 273 168T610 188Q715 158 859 175T1050 151Q1125 115 1200 120V240H0Z','shade',.82],
+  ['M0 220Q108 140 285 201T590 219Q733 178 845 199T1071 194L1200 158V240H0Z','#281910',.25]
+] as const
 export function Cover({theme,url,children}:{theme:string,url:string|null,children?:React.ReactNode}){
   return <div className={'cover panorama '+theme} style={url?{backgroundImage:'url('+url+')'}:{}}>
     {!url && <svg aria-hidden="true" viewBox="0 0 1200 240" preserveAspectRatio="xMidYMid slice">
       <circle cx="780" cy="110" r="74" fill="#ffefbf" opacity=".22"/>
       <circle cx="780" cy="110" r="58" fill="#fff3cf"/>
-      <path d="M0 93Q95 45 190 88T360 99Q426 73 518 111T675 125Q760 98 848 124T1010 92Q1100 39 1200 64V240H0Z" fill="var(--light)" opacity=".72"/>
-      <path d="M0 75C135 100 212 200 422 123S655 185 813 142S1020 67 1200 112V240H0Z" fill="var(--shade)" opacity=".40"/>
-      <path d="M0 93C178 88 295 220 505 158S708 118 842 156S1024 116 1200 80V240H0Z" fill="var(--shade)" opacity=".52"/>
-      <path d="M0 132Q135 102 273 168T610 188Q715 158 859 175T1050 151Q1125 115 1200 120V240H0Z" fill="var(--shade)" opacity=".82"/>
-      <path d="M0 220Q108 140 285 201T590 219Q733 178 845 199T1071 194L1200 158V240H0Z" fill="#281910" opacity=".25"/>
+      {hills.map(([d,tone,opacity])=><path key={d} d={d} fill={tone[0]==='#'?tone:'var(--'+tone+')'} opacity={opacity}/>)}
       <g stroke="var(--shade)" strokeWidth="2.3" strokeLinecap="round" fill="none">
         <path d="M608 56q10-1 17 6 3-9 14-12M657 35q8-1 12 4 3-7 10-8M642 78q7-2 12 3 2-6 9-7"/>
       </g>

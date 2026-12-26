@@ -5,8 +5,8 @@ import {Glyph} from './profile-art'
 
 type Challenge={challenge_id:string,purpose:'password'}
 
-export function PasswordSettings({account,onBack,onSaved}:{
-  account:Settings,onBack:()=>void,onSaved:()=>void
+export function PasswordSettings({account,onBack,onSaved,onStale}:{
+  account:Settings,onBack:()=>void,onSaved:()=>void,onStale:()=>Promise<void>
 }){
   const changing=account.password_set
   const [challenge,setChallenge]=useState<Challenge|null>(null)
@@ -48,7 +48,11 @@ export function PasswordSettings({account,onBack,onSaved}:{
         })
         onSaved()
       }
-    }catch(e){setError((e as Error).message)}
+    }catch(e){
+      setError((e as Error).message)
+      // A password was created in another tab. Show the form that fits the account now.
+      if((e as {status?:number}).status===409)await onStale().catch(()=>{})
+    }
     finally{pending.current=false;setBusy(false)}
   }
   function handleSubmit(e:FormEvent<HTMLFormElement>){

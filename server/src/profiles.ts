@@ -20,7 +20,8 @@ const writer=z.object({
   pronouns:line(32),work:line(100),education:line(100),topics:tags(6),languages:tags(5),
   links:z.array(z.object({label:line(40).refine(Boolean,'Give the link a title.'),url:website.refine(Boolean,'Add a URL.')})).max(4)
 })
-const details=names.extend({
+// The username is only sent by members who still have to choose one.
+const details=names.partial({username:true}).extend({
   headline:line(100),location:line(80),
   about:z.string().trim().max(600).refine(s=>s.isWellFormed() && !s.includes('\0')),
   website,writer:writer.optional(),cover:z.base64().max(699052).nullable().optional(),
@@ -54,15 +55,19 @@ export function profiles(app:Express,signedIn:RequestHandler,limit:(n:number)=>R
     if(!valid(photo,131072) || !valid(cover,524288)){
       res.status(400).json({error:'Use JPEG images up to 128 KB for your photo and 512 KB for your cover.'});return
     }
-    await db.query(`UPDATE users SET username=$2,display_name=$3,headline=$4,about=$5,location=$6,website=$7,
-      theme=$8,needs_username=false,avatar=CASE WHEN $9 THEN $10::bytea ELSE avatar END,
+    const {rows:[current]}=await db.query('SELECT username,needs_username FROM users WHERE id=$1',[res.locals.uid])
+    if(p.username!==undefined && p.username!==current.username && !current.needs_username){
+      res.status(400).json({error:'Usernames can’t be changed. You can change your name instead.'});return
+    }
+    const {rows:[saved]}=await db.query(`UPDATE users SET username=CASE WHEN needs_username THEN coalesce($2::varchar,username) ELSE username END,display_name=$3,headline=$4,about=$5,location=$6,website=$7,
+      theme=$8,needs_username=needs_username AND $2::varchar IS NULL,avatar=CASE WHEN $9 THEN $10::bytea ELSE avatar END,
       avatar_version=CASE WHEN NOT $9 THEN avatar_version WHEN $10::bytea IS NULL THEN NULL ELSE gen_random_uuid() END
       ,writer=coalesce($11::jsonb,writer),
       cover_photo=CASE WHEN $12 THEN $13::bytea ELSE cover_photo END,
       cover_version=CASE WHEN NOT $12 THEN cover_version WHEN $13::bytea IS NULL THEN NULL ELSE gen_random_uuid() END
-      WHERE id=$1`,[res.locals.uid,p.username,p.display_name,p.headline,p.about,p.location,p.website,p.theme,
+      WHERE id=$1 RETURNING username`,[res.locals.uid,p.username,p.display_name,p.headline,p.about,p.location,p.website,p.theme,
         p.photo!==undefined,photo,p.writer,p.cover!==undefined,cover])
-    res.json({username:p.username})
+    res.json({username:saved.username})
   })
   app.get(['/avatars/:id/:version','/covers/:id/:version'],async(req,res)=>{
     const {rows}=await db.query(req.path.startsWith('/covers/')?
@@ -70,6 +75,7 @@ export function profiles(app:Express,signedIn:RequestHandler,limit:(n:number)=>R
       'SELECT avatar FROM users WHERE id=$1 AND avatar_version=$2',
       [z.uuid().parse(req.params.id),z.uuid().parse(req.params.version)])
     if(!rows[0]?.avatar){res.sendStatus(404);return}
-    res.set({'Content-Type':'image/jpeg','Content-Security-Policy':"default-src 'none'; sandbox"}).send(rows[0].avatar)
+    // A new picture gets a new address, so browsers can keep this one.
+    res.set({'Cache-Control':'private, max-age=31536000, immutable','Content-Type':'image/jpeg','Content-Security-Policy':"default-src 'none'; sandbox"}).send(rows[0].avatar)
   })
 }

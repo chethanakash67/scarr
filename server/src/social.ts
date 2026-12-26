@@ -1,13 +1,13 @@
 import type { Express, RequestHandler, Response } from 'express'
-import express from 'express'
 import {z} from 'zod'
-import {blockedBetween,db,hasBlocked,unblocked} from './db.js'
+import {blockedBetween,db,fold,hasBlocked,unblocked} from './db.js'
 
 const name=z.string().toLowerCase().regex(/^[a-z0-9_]{3,24}$/)
 const uuid=z.uuid()
-const comment=z.object({body:z.string().trim().refine(v=>v.isWellFormed() && !v.includes('\0') && v.length>0 && [...v].length<=1000,'write 1 to 1,000 characters')})
-const page=z.object({cursor:z.string().max(180).optional()})
-const threadCursor=z.tuple([z.iso.datetime(),uuid])
+const people=z.object({
+  q:z.string().trim().max(100).refine(s=>!s.includes('\0')).default('').transform(s=>s.replace(/^@/,'').trim()),
+  cursor:z.string().regex(/^[0-2]:[a-z0-9_]{3,24}$/).optional()
+})
 const missing=(res:Response)=>res.status(404).json({error:'this page is no longer available'})
 
 // A single explicit public projection for the account panel and public profiles.
@@ -19,7 +19,7 @@ export async function profile(target:{id:string}|{username:string},viewer?:strin
       (SELECT count(*)::int FROM appreciations WHERE recipient_id=u.id) AS appreciation_count,
       EXISTS(SELECT 1 FROM appreciations WHERE recipient_id=u.id AND giver_id=$2) AS appreciated_by_me,
       count(p.id)::int AS post_count,
-      round(avg(p.score))::int AS average_score,
+      round(avg(p.score)/20,2)::float8 AS average_score,
       (SELECT count(*)::int FROM follows WHERE following_id=u.id) AS follower_count,
       (SELECT count(*)::int FROM follows WHERE follower_id=u.id) AS following_count,
       EXISTS(SELECT 1 FROM follows WHERE following_id=u.id AND follower_id=$2) AS followed_by_me,
@@ -84,47 +84,25 @@ export function social(app:Express, signedIn:RequestHandler, limit:(n:number)=>R
       SELECT u.id,u.username,u.display_name,u.avatar_version, count(*)::int AS post_count,
         EXISTS(SELECT 1 FROM follows WHERE follower_id=$1 AND following_id=u.id) AS followed_by_me
       FROM posts p JOIN users u ON p.user_id=u.id
-      WHERE p.deleted_at IS NULL AND u.id IS DISTINCT FROM $1::uuid AND ${unblocked('u.id','$1')}
+      WHERE p.deleted_at IS NULL AND u.suspended_at IS NULL AND NOT u.needs_username AND u.id IS DISTINCT FROM $1::uuid AND ${unblocked('u.id','$1')}
       GROUP BY u.id ORDER BY max(p.created_at) DESC,u.username LIMIT 5`,[res.locals.uid??null])
     res.json(rows)
   })
 
-  app.get('/posts/:id/comments',async(req,res)=>{
-    const id=uuid.parse(req.params.id)
-    const {cursor}=page.parse(req.query)
-    let after
-    if(cursor){
-      let value:unknown
-      try{value=JSON.parse(Buffer.from(cursor,'base64url').toString())}catch{value=null}
-      after=threadCursor.parse(value)
-    }
-    const {rows:[post]}=await db.query(`SELECT (SELECT count(*)::int FROM comments WHERE post_id=p.id AND deleted_at IS NULL AND ${unblocked('user_id','$2')}) AS total
-      FROM posts p WHERE id=$1 AND deleted_at IS NULL AND ${unblocked('p.user_id','$2')}`,[id,res.locals.uid??null])
-    if(!post){missing(res);return}
-    const {rows}=await db.query(`SELECT c.id,c.body,c.user_id,c.created_at,u.username,u.display_name
-      FROM comments c JOIN users u ON u.id=c.user_id JOIN posts p ON p.id=c.post_id
-      WHERE c.post_id=$1 AND c.deleted_at IS NULL AND p.deleted_at IS NULL
-        AND ($2::timestamptz IS NULL OR (c.created_at,c.id)<($2,$3::uuid)) AND ${unblocked('c.user_id','$4')}
-      ORDER BY c.created_at DESC,c.id DESC LIMIT 11`,[id,after?.[0]??null,after?.[1]??null,res.locals.uid??null])
-    const next_cursor=rows.length>10?Buffer.from(JSON.stringify([rows[9].created_at,rows[9].id])).toString('base64url'):null
-    res.json({comments:rows.slice(0,10),next_cursor,total:post.total})
-  })
-  app.post('/posts/:id/comments',signedIn,limit(45),express.json({limit:'12kb'}),async(req,res)=>{
-    const {body}=comment.parse(req.body)
-    const {rows}=await db.query(`
-      WITH visible AS (SELECT id FROM posts WHERE id=$1 AND deleted_at IS NULL AND ${unblocked('user_id','$2')} FOR SHARE),
-      added AS (INSERT INTO comments(post_id,user_id,body) SELECT id,$2,$3 FROM visible
-                RETURNING id,user_id,body,created_at)
-      SELECT added.*,u.username,u.display_name FROM added JOIN users u ON u.id=added.user_id`,
-      [uuid.parse(req.params.id),res.locals.uid,body])
-    if(!rows.length){missing(res);return}
-    res.status(201).json(rows[0])
-  })
-  app.delete('/posts/:id/comments/:comment',signedIn,async(req,res)=>{
-    const {rowCount}=await db.query(`UPDATE comments c SET deleted_at=now() FROM posts p
-      WHERE c.id=$1 AND c.post_id=$2 AND (c.user_id=$3 OR $4::boolean) AND c.deleted_at IS NULL
-      AND p.id=c.post_id AND p.deleted_at IS NULL`,[uuid.parse(req.params.comment),uuid.parse(req.params.id),res.locals.uid,!!res.locals.isAdmin])
-    if(!rowCount){missing(res);return}
-    res.sendStatus(204)
+  // Finds members by public name or username. Email addresses are never searched or returned.
+  app.get('/people',async(req,res)=>{
+    const {q,cursor}=people.parse(req.query)
+    if(!q){res.json({people:[],next_cursor:null});return}
+    const [rank,after]=cursor?[Number(cursor[0]),cursor.slice(2)]:[null,null]
+    const {rows}=await db.query(`SELECT * FROM (
+        SELECT u.id,u.username,u.display_name,u.avatar_version,u.headline,
+          EXISTS(SELECT 1 FROM follows WHERE follower_id=$1 AND following_id=u.id) AS followed_by_me,
+          CASE WHEN u.username=lower($2) THEN 0 WHEN strpos(u.username,lower($2))=1 OR strpos(${fold("coalesce(u.display_name,'')")},${fold('$2::text')})=1 THEN 1 ELSE 2 END AS rank
+        FROM users u WHERE u.suspended_at IS NULL AND NOT u.needs_username AND ${unblocked('u.id','$1')}
+          AND (strpos(u.username,lower($2))>0 OR strpos(${fold("coalesce(u.display_name,'')")},${fold('$2::text')})>0)
+      ) found WHERE $3::int IS NULL OR (rank,username)>($3,$4::varchar)
+      ORDER BY rank,username LIMIT 21`,[res.locals.uid??null,q,rank,after])
+    const last=rows[19]
+    res.json({people:rows.slice(0,20).map(({rank,...p})=>p),next_cursor:rows.length>20?last.rank+':'+last.username:null})
   })
 }

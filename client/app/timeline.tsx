@@ -1,9 +1,12 @@
 'use client'
-import {TagLink} from './finder'
+import {TagLinks} from './finder'
 import {Report} from './safety'
 import {Glyph} from './profile-art'
-import {Comments,Follow,Initial} from './community'
+import {Comments} from './comments'
+import {Follow,Initial} from './community'
 import Link from 'next/link'
+import {useRouter} from 'next/navigation'
+import {EditPost,hasKeptEdit,type Edited} from './edit-post'
 import {useState,useEffect,useLayoutEffect,useRef} from 'react'
 import {arrived,keep,keepScroll,latest,note,restored} from './restore'
 import {api,type Post,type Feed} from './model'
@@ -18,13 +21,16 @@ export function Time({date}:{date:string}){
     d.toLocaleDateString('en-GB',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).toLowerCase()
   return <time dateTime={date} title={now?d.toLocaleString():date}>{text}</time>
 }
-const parts=[
-  ['editing','editing',25],['rhythm','rhythm',25],['sentences','sentence pauses',20],
-  ['speed','typing speed',15],['session','session',15]
-] as const
+const made={typed:'written by hand',spoken:'spoken aloud',both:'written & spoken'}
 
-export function Story({post,single=false,onPin,onUnsave}:{post:Post,single?:boolean,onPin?:()=>void,onUnsave?:()=>void}){
+export function Story({post:given,single=false,onPin,onUnsave}:{post:Post,single?:boolean,onPin?:()=>void,onUnsave?:()=>void}){
   const {user,signIn}=useSession()
+  const router=useRouter()
+  // What the writer just changed, shown until the server sends the post again.
+  const [edited,setEdited]=useState<Partial<Edited>>({})
+  const [editing,setEditing]=useState(false)
+  const [editable,setEditable]=useState(false)
+  const post={...given,...edited}
   const setComments=(n:number)=>{setCommentCount(n);note(post.id,{comment_count:n})}
   const [open,setOpen]=useState(single)
   const [comments,setCommentCount]=useState(post.comment_count)
@@ -32,10 +38,23 @@ export function Story({post,single=false,onPin,onUnsave}:{post:Post,single?:bool
   const [liked,setLiked]=useState(post.liked_by_me)
   const [count,setCount]=useState(post.like_count)
   const [busy,setBusy]=useState(false)
-  const [detail,setDetail]=useState(single)
   const [copied,setCopied]=useState(false)
   const [confirm,setConfirm]=useState(false)
   const [error,setError]=useState('')
+  // Choosing Home or a tab again brings newer numbers for posts already on the page.
+  const [from,setFrom]=useState(given)
+  if(from!==given){
+    setFrom(given);setEdited({});setLiked(given.liked_by_me);setCount(given.like_count)
+    setSaved(given.bookmarked);setCommentCount(given.comment_count)
+  }
+  useEffect(()=>{
+    const left=Date.parse(given.editable_until??'')-Date.now()
+    setEditable(left>0)
+    if(!(left>0))return
+    if(user && hasKeptEdit(given.id,user.id))setEditing(true)
+    const timer=setTimeout(()=>setEditable(false),left)
+    return ()=>clearTimeout(timer)
+  },[given.id,given.editable_until,user])
   const canDelete=user?.is_admin || user?.id===post.user_id
   const path='/post/'+post.id
   const full=[...post.body]
@@ -79,38 +98,40 @@ export function Story({post,single=false,onPin,onUnsave}:{post:Post,single?:bool
       else setError((e as Error).message)
     }
   }
+  function corrected(next:Edited){
+    const {body,tags,score,made}=next
+    setEdited({body,tags,score,made});note(post.id,{body,tags,score,made});setEditing(false)
+    // Lets Back and Forward show the new text on this page too.
+    if(single)router.refresh()
+  }
   return <article>
     {onPin && post.pinned_at && <div className="pinned"><Glyph name="pin" fill/>Pinned</div>}
     <div className="row byline">
       <Link className="author" href={'/u/'+post.username}><Initial name={post.display_name||post.username} id={post.user_id} version={post.avatar_version}/>
         <span>{post.display_name}<small>@{post.username}</small></span></Link>
-      <Link aria-label="open post" href={path}><Time date={post.created_at}/></Link>
       <Follow person={{id:post.user_id,username:post.username,followed_by_me:post.followed_by_me}}/>
     </div>
     <div  className="body" dir="auto">{single?post.body:<Link href={path}>{preview?full.slice(0,600).join('')+'…':post.body}{preview && <span className="more"> read more</span>}</Link>}</div>
-    <TagLink tag={post.tag}/>
+    <TagLinks tags={post.tags}/>
     <div className="actions">
       <button onClick={like} disabled={busy} aria-pressed={liked}><Icon name="heart"/>{liked?'liked':'like'} ({count})</button>
       <button className="commentButton" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><Icon name="comment"/>comments ({comments})</button>
       <button className={copied?"copied":undefined} onClick={copy} aria-label={copied?"copied":"copy link"}><Icon name="link"/><span>{copied?'copied!':'copy link'}</span></button>
       <button className="bookmark" aria-label={saved?'Remove from saved':'Save post'} title={saved?'Remove from saved':'Save post'}
         aria-pressed={saved} onClick={()=>change('bookmark')} disabled={busy}><Glyph name="saved" fill={saved}/><span>{saved?'Saved':'Save'}</span></button>
-      <button className="score" aria-expanded={detail} onClick={()=>setDetail(!detail)}>typed by hand: {post.score}<Icon name="down"/></button>
+      <span className="score">{made[post.made]}: <b>{post.score.toFixed(2)}</b> / 5</span>
     </div>
-    {(post.used_voice || canDelete || single) && <div className="row note">
-      {post.used_voice && <small><Icon name="mic"/> voice assisted</small>}
+    {(canDelete || (single && user?.id!==post.user_id)) && <div className="row note">
       {onPin && user?.id===post.user_id && <button className="pinButton" disabled={busy} onClick={()=>change('pin')}>
         <Glyph name="pin"/>{post.pinned_at?'Unpin':'Pin to profile'}
       </button>}
+      {editable && <button className="editButton" onClick={()=>setEditing(true)}>edit</button>}
       {canDelete && <button onClick={()=>setConfirm(true)}>delete</button>}
       {single && user?.id!==post.user_id && <Report kind="post" id={post.id}/>}
     </div>}
-    {detail && <div className="breakdown">
-      {parts.map(([key,label,max])=><div className="row" key={key}><span>{label}</span><span>{+post.score_breakdown[key].toFixed(1)} / {max}</span></div>)}
-      <p>Typing patterns are a signal, never proof.{post.used_voice?' Dictated text adds no keystrokes.':''}</p>
-    </div>}
     {error && <p role="alert">{error}</p>}
     {open && <Comments post={post} single={single} count={comments} onCount={setComments}/>}
+    {editing && user && <EditPost post={post} close={()=>setEditing(false)} saved={corrected}/>}
     {confirm && <Modal title="delete this post?" close={()=>setConfirm(false)}>
       <p>This will remove the post from the feed and @{post.username}'s profile. You can’t undo this.</p>
       <div className="row"><button onClick={()=>setConfirm(false)}>cancel</button><button disabled={busy} className="primary" onClick={remove}>delete post</button></div>
@@ -149,7 +170,7 @@ export function Timeline({initial,endpoint,filtered}:{initial:Feed,endpoint:stri
     {posts.map(post=><Story key={post.id} post={post}/>)}
     {error && <p role="alert">{error}</p>}
     <footer>{cursor?<button onClick={load} disabled={loading}>{loading?'loading…':'load more'}<Icon name="down"/></button>:
-      posts.length?'you’ve reached the end':filtered?(initial.sort==='following'?'No matches from people you follow. Try Latest.':'No experiences match. Try another word or type.'):initial.sort==='following'?'Follow writers to see their posts here.':'nothing here yet'}
+      posts.length?'you’ve reached the end':filtered?'No experiences of this type yet.':initial.sort==='following'?'Follow writers to see their posts here.':'nothing here yet'}
       <button className="aboutSmall" onClick={explain}>how it works</button></footer>
   </>
 }

@@ -151,3 +151,28 @@ dialog:has(.editWriter){width:min(620px,calc(100vw - 24px))}
   .collectionTools .primary svg{display:none}
   .writerPage .profileActions button{padding:0 3px;font-size:11px}
 }
+.replyKinds{display:flex;gap:8px;margin:14px 0 0}
+.replyKinds button{padding:0 14px;min-height:36px;border:1px solid var(--line);border-radius:18px;background:#fffefa;font-size:13px;font-weight:600;color:var(--quiet)}
+.replyKinds [aria-pressed=true]{background:var(--faint);border-color:#e5bfa9;color:var(--strong)}
+.replyLink blockquote small{display:block}
+.typedField small{margin:5px 0}
+.typedField .refused{color:#922b19;font-weight:600}
+dialog:has(.snapshot){width:min(470px,calc(100vw - 24px))}
+.snapshotCard{position:relative;margin:14px auto 0;max-width:min(100%,56dvh);aspect-ratio:4/5;border-radius:14px;overflow:hidden;border:1px solid var(--line);box-shadow:0 8px 26px #44240718;background:var(--paper)}
+.snapshotCard canvas{display:block;width:100%;height:100%;opacity:0;transition:opacity .2s}
+.snapshotCard[data-ready=true] canvas{opacity:1}
+.snapshotCard a{position:absolute;border-radius:40px}
+.snapshotCard a:hover{box-shadow:inset 0 0 0 2px var(--accent)}
+.snapshotActions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.snapshotActions>*{display:flex;align-items:center;justify-content:center;gap:6px;min-height:42px;padding:0 10px;border:1px solid var(--line);border-radius:8px;font-size:14px;font-weight:600;text-align:center}
+.snapshotActions .primary{border-color:transparent}
+.snapshot p{font-size:13px;margin:12px 0 0}
+@media(max-width:540px){.writerPage .profileActions:has(>button:nth-of-type(4)){grid-template-columns:1fr 1fr}}
+.snapshotActions>:last-child:nth-child(odd){grid-column:1/-1}
+
+.note .editButton+button{margin-left:0}
+.editPost textarea{font-size:17px;min-height:200px;max-height:45dvh;padding:12px}
+.editPost .row{margin:8px 0}
+.problem{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin:10px 0}
+.problem p{margin:0}
+.problem button{color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;min-height:40px}

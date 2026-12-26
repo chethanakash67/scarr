@@ -37,9 +37,19 @@ test('chosen names, private settings, appreciation, discovery and following',asy
     }
     await guest('/auth/signup','POST',{...body,username:tag.toUpperCase()+'0'},409)
     const profile={username:tag+'new',display_name:'Same Name',headline:'A headline',location:'Home',about:'My bio',website:'https://example.org',theme:'forest'}
+    // A username is chosen once. Only accounts still waiting to choose one can send it.
+    assert.match((await me('/me/profile','PATCH',profile,400)).error,/can’t be changed/)
+    const {username:_,...rest}=profile
+    assert.equal((await me('/me/profile','PATCH',rest)).username,tag+'0')
+    await me('/me/profile','PATCH',{...profile,username:tag+'0'})
+    await pool.query('UPDATE users SET needs_username=true WHERE id=$1',[ids[0]])
     await me('/me/profile','PATCH',{...profile,username:tag+'1'},409)
+    await me('/me/profile','PATCH',rest)
+    assert.equal((await me('/auth/me')).user.needs_username,true)
     await me('/me/profile','PATCH',{...profile,website:'javascript:alert(1)'},400)
-    await me('/me/profile','PATCH',profile)
+    assert.equal((await me('/me/profile','PATCH',profile)).username,profile.username)
+    assert.equal((await me('/auth/me')).user.needs_username,false)
+    await me('/me/profile','PATCH',{...profile,username:tag+'x'},400)
     const prefs={dob:'1998-02-11',home_feed:'following',show_birthday:false}
     await guest('/me/settings','GET',undefined,401)
     await me('/me/settings','PATCH',{...prefs,dob:'3000-01-01'},400)

@@ -16,7 +16,9 @@ import {isIP} from 'node:net'
 import {openReports,removeAccount,safety} from './safety.js'
 import {notifications} from './notifications.js'
 import {tagKeys,tagsMatching} from './tags.js'
-import {scoreTyping} from './scoring.js'
+import {scorePost} from './score.js'
+import {added} from './edits.js'
+import {comments} from './comments.js'
 
 const env = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -44,16 +46,24 @@ const cookieOptions = {
 }
 const id = z.uuid()
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9_]{3,24}$/, 'use 3–24 letters, numbers or underscores')
-const bodySchema=z.object({
+const written={
   body:z.string().trim().refine(s=>s.isWellFormed() && !s.includes('\0') && [...s].length>=80 && [...s].length<=5000,
     'write between 80 and 5000 characters'),
   keystroke_log:z.array(z.tuple([z.number().int().nonnegative(),z.enum(['c','s','b','d','n','p','f','g'])])).max(20000),
+  tags:z.array(z.enum(tagKeys,'choose tags from the list')).max(3,'choose up to three tags').default([])
+}
+const typedKeys=(log:readonly (readonly [number,string])[])=>log.filter(([,t])=>t==='c'||t==='s'||t==='n').length
+const bodySchema=z.object({
+  ...written,
   used_voice:z.boolean().default(false),
-  tag:z.enum(tagKeys,'choose a tag from the list').nullable().default(null)
+  // Pause lengths and word counts from dictation. Drafts from before this have none.
+  voice_log:z.array(z.tuple([z.number().int().nonnegative(),z.number().int().positive().max(200)])).max(6000).default([]),
+  // Pages opened before tags could be combined still send one.
+  tag:z.enum(tagKeys,'choose tags from the list').nullish()
 }).refine(x=>x.used_voice || x.keystroke_log.some(([,t])=>t==='c'||t==='s'||t==='n'),'missing typing history')
   // Every typed character leaves an event, so pasted text has too few. A full log cannot tell.
   .refine(x=>x.used_voice || x.keystroke_log.length>=20000
-    || x.keystroke_log.filter(([,t])=>t==='c'||t==='s'||t==='n').length>=Math.floor([...x.body].length*.95),
+    || typedKeys(x.keystroke_log)>=Math.floor([...x.body].length*.95),
     'this text was not typed here. type it out or use the mic.')
 
 app.use(helmet(),cors({origin:env.CLIENT_ORIGIN,credentials:true}),cookieParser())
@@ -120,9 +130,14 @@ app.get('/auth/me',async(_req,res)=>{
   res.json({user:user?{...user,is_admin:res.locals.isAdmin,needs_username:res.locals.needsUsername}:null})
 })
 
-// Public projection is explicit. Never send keystroke logs or account details.
-const select = `SELECT p.id, p.body,p.user_id,p.char_count,p.created_at,p.score,p.score_breakdown,
-  p.used_voice,p.pinned_at,p.tag,u.username,
+// Public projection is explicit. Never send keystroke logs, how a score was made or account details.
+const shownScore='round(p.score/20,2)::float8'
+const made="CASE WHEN NOT p.used_voice THEN 'typed' WHEN (p.score_breakdown->'voice'->>'share')::float8>=.9 THEN 'spoken' ELSE 'both' END AS made"
+// Writers can correct a post for this long. Only they are told when it ends.
+const editTime="interval '30 minutes'"
+const select = `SELECT p.id, p.body,p.user_id,p.char_count,p.created_at,${shownScore} AS score,
+  ${made},CASE WHEN p.user_id=$1 AND p.created_at>now()-${editTime} THEN p.created_at+${editTime} END AS editable_until,
+  p.pinned_at,p.tags,u.username,
   (SELECT saved_at FROM bookmarks WHERE user_id=$1 AND post_id=p.id) AS saved_at,u.display_name,u.avatar_version,
   (SELECT count(*)::int FROM comments WHERE post_id=p.id AND deleted_at IS NULL AND ${unblocked('user_id','$1')}) AS comment_count,
   EXISTS(SELECT 1 FROM follows WHERE following_id=p.user_id AND follower_id=$1) AS followed_by_me,
@@ -154,8 +169,8 @@ async function page(query:unknown, viewer?:string, author?:string, saved=false) 
   if(after)args.push(after[2],after[0],after[1])
   const {rows}=await db.query(`WITH feed AS (
       ${select} AND ($2::uuid IS NULL OR p.user_id=$2)
-        AND ($3='' OR strpos(${fold('p.body')},${fold('$3::text')})>0 OR p.tag=ANY($5::text[]))
-        AND ($4::text IS NULL OR p.tag=$4)
+        AND ($3='' OR strpos(${fold('p.body')},${fold('$3::text')})>0 OR p.tags && $5::text[])
+        AND ($4::text IS NULL OR p.tags @> ARRAY[$4::text])
     ), ranked AS (
       SELECT feed.*, ${rank} AS priority FROM feed ${saved?'WHERE saved_at IS NOT NULL':sort==='following'?'WHERE followed_by_me':''}
     ) SELECT * FROM ranked ${after?'WHERE (priority,created_at,id)<($6,$7,$8)':''}
@@ -181,13 +196,41 @@ app.get('/users/:username',async(req,res)=>{
   res.json({user,...await page(req.query,res.locals.uid,user.id)})
 })
 app.post('/posts',signedIn,limit(12),express.json({limit:'650kb'}),async(req,res)=>{
-  const {body,keystroke_log,used_voice,tag}=bodySchema.parse(req.body)
+  const {body,keystroke_log,used_voice,voice_log,tags,tag}=bodySchema.parse(req.body)
   const count=[...body].length
-  const {score,breakdown}=scoreTyping(keystroke_log,count)
-  const {rows}=await db.query(`INSERT INTO posts(user_id,body,char_count,score,score_breakdown,keystroke_log,used_voice,tag)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,score,score_breakdown`,
-    [res.locals.uid,body,count,score,breakdown,JSON.stringify(keystroke_log),used_voice,tag])
+  const spoken=used_voice && voice_log.length?voice_log:null
+  const {score,breakdown}=scorePost(body,keystroke_log,spoken)
+  const chosen=[...new Set(tags.length?tags:tag?[tag]:[])]
+  const {rows}=await db.query(`INSERT INTO posts AS p(user_id,body,char_count,score,score_breakdown,keystroke_log,used_voice,tags,voice_log)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,${shownScore} AS score`,
+    [res.locals.uid,body,count,score,breakdown,JSON.stringify(keystroke_log),used_voice,chosen,spoken && JSON.stringify(spoken)])
   res.status(201).json(rows[0])
+})
+app.patch('/posts/:id',signedIn,limit(40),express.json({limit:'650kb'}),async(req,res)=>{
+  const {body,keystroke_log,tags}=z.object(written).parse(req.body)
+  const args=[id.parse(req.params.id),res.locals.uid]
+  const client=await db.connect()
+  try{
+    await client.query('BEGIN')
+    const refuse=async(status:number,error:string)=>{await client.query('ROLLBACK');res.status(status).json({error})}
+    const {rows:[post]}=await client.query(`SELECT body,keystroke_log,CASE WHEN used_voice THEN voice_log END AS heard,
+      created_at>now()-${editTime} AS open FROM posts WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE`,args)
+    if(!post){await refuse(404,'nothing here');return}
+    if(!post.open){await refuse(403,'posts can be edited for 30 minutes after publishing. that time is over.');return}
+    // The first typing log cannot vouch for new words, so the edit needs keys of its own.
+    if(keystroke_log.length<20000 && typedKeys(keystroke_log)<Math.floor(added(post.body,body)*.95)){
+      await refuse(400,'this text was not typed here. type your changes out.');return
+    }
+    if(body!==post.body){
+      const log=[...post.keystroke_log,...keystroke_log].slice(0,20000)
+      const {score,breakdown}=scorePost(body,log,post.heard)
+      await client.query('UPDATE posts SET body=$2,char_count=$3,keystroke_log=$4,score=$5,score_breakdown=$6 WHERE id=$1',
+        [args[0],body,[...body].length,JSON.stringify(log),score,breakdown])
+    }
+    const {rows}=await client.query(`UPDATE posts AS p SET tags=$2,tag=NULL WHERE id=$1 RETURNING id,body,tags,${shownScore} AS score,${made}`,[args[0],[...new Set(tags)]])
+    await client.query('COMMIT')
+    res.json(rows[0])
+  }catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}
 })
 app.delete('/posts/:id',signedIn,async(req,res)=>{
   const result=await db.query('UPDATE posts SET deleted_at=now() WHERE id=$1 AND (user_id=$2 OR $3::boolean) AND deleted_at IS NULL',
@@ -261,6 +304,7 @@ const like:RequestHandler=async(req,res)=>{
 app.post('/posts/:id/like',signedIn,like)
 app.delete('/posts/:id/like',signedIn,like)
 social(app,signedIn,limit)
+comments(app,signedIn,limit)
 notifications(app,signedIn)
 safety(app,{signedIn,adminOnly,limit,endSession:res=>{res.clearCookie(cookie,cookieOptions)}})
 app.use((_req,res)=>{missing(res)})

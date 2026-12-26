@@ -4,23 +4,28 @@ import {randomUUID} from 'node:crypto'
 import bcrypt from 'bcrypt'
 import {admin,setup} from './support.mjs'
 
-test('an optional tag is saved, filtered, searched and paged, and pasted text is refused',()=>setup(async({t,add,story,guest})=>{
+test('up to three tags are saved, filtered, searched and paged, and pasted text is refused',()=>setup(async({t,add,story,guest})=>{
   const w=await add('w')
   const body=t+' '+'b'.repeat(100),log=Array(120).fill([150,'c'])
-  const tagged=(await w.as('/posts','POST',{body,keystroke_log:log,tag:'technical'},201)).id
+  const tagged=(await w.as('/posts','POST',{body,keystroke_log:log,tags:['technical','career','technical']},201)).id
   const plain=await story(w,body)
-  assert.equal((await guest('/posts/'+tagged)).tag,'technical')
-  assert.equal((await guest('/posts/'+plain)).tag,null)
-  await w.as('/posts','POST',{body,keystroke_log:log,tag:'made-up'},400)
+  assert.deepEqual((await guest('/posts/'+tagged)).tags,['technical','career'])
+  assert.deepEqual((await guest('/posts/'+plain)).tags,[])
+  await w.as('/posts','POST',{body,keystroke_log:log,tags:['made-up']},400)
+  assert.match((await w.as('/posts','POST',{body,keystroke_log:log,tags:['food','travel','money','funny']},400)).error,/three/)
   // One key cannot explain a hundred characters.
   assert.match((await w.as('/posts','POST',{body,keystroke_log:[[100,'c']]},400)).error,/typed/)
   await guest('/posts?tag=made-up','GET',undefined,400)
   const found=async query=>(await guest('/posts?sort=latest&'+query)).posts.map(p=>p.id)
   assert.deepEqual(await found('q='+t+'&tag=technical'),[tagged])
+  assert.deepEqual(await found('q='+t+'&tag=career'),[tagged])
   assert.deepEqual(await found('q='+t),[plain,tagged])
   const profile=async q=>(await guest('/users/'+w.name+'?q='+q)).posts.map(p=>p.id)
   assert.deepEqual(await profile('tech'),[tagged])
   assert.deepEqual(await profile('te'),[])
+  // A page opened before this update sends a single tag.
+  const older=(await w.as('/posts','POST',{body:'o'.repeat(100),keystroke_log:log,tag:'food'},201)).id
+  assert.deepEqual((await guest('/posts/'+older)).tags,['food'])
   for(let i=0;i<9;i++)await story(w,t+' travel story '+i+' '+'c'.repeat(90),'travel')
   const first=await guest('/posts?sort=latest&tag=travel&q='+t)
   const second=await guest('/posts?sort=latest&tag=travel&q='+t+'&cursor='+first.next_cursor)
@@ -121,7 +126,8 @@ test('members download their data and delete their own account',()=>setup(async(
   await guest('/me/export','GET',undefined,401)
   const data=await me.as('/me/export'),text=JSON.stringify(data)
   assert.equal(data.account.email,t+'me@example.invalid')
-  assert.equal(data.posts[0].tag,'travel')
+  assert.deepEqual(data.posts[0].tags,['travel'])
+  assert.equal(data.posts[0].score_out_of_5,0)
   assert.equal(data.saved_posts[0].post_id,saved)
   for(const secret of [hash,t+'-google','password_hash','google_sub','secret complaint','session_version'])assert.ok(!text.includes(secret),secret)
   await guest('/me','DELETE',{username:me.name,password:t},401)

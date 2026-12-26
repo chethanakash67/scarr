@@ -14,6 +14,8 @@ type PageData=Partial<Feed> & {replies?:Reply[]}
 type Metrics={likes:number,comments:number,words:number,posts:number,daily:{date:string,count:number}[]}
 const views={posts:'Posts',top:'Most liked',replies:'Replies',saved:'Saved',insights:'Insights'}
 type View=keyof typeof views
+// The Replies tab has two lists for its owner: answers from others and their own comments.
+type Listed=Exclude<View,'insights'>|'received'
 function date(value:string){
   return new Date(value).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})
 }
@@ -83,19 +85,19 @@ function Insights(){
   </section>
 }
 
-function ReplyItem({reply:r}:{reply:Reply}){
+function ReplyItem({reply:r,received}:{reply:Reply,received:boolean}){
   return <article className="replyItem">
-    <div className="row"><Link href={'/u/'+r.username}>Reply to @{r.username}</Link>
-      <time dateTime={r.created_at}>{date(r.created_at)}</time></div>
-    <Link className="replyLink" href={'/post/'+r.post_id}>
-      <blockquote dir="auto">{r.excerpt}</blockquote>
+    <div className="row"><Link href={'/u/'+r.username}>{received?<>{r.display_name} @{r.username} replied to you</>:'Reply to @'+r.username}</Link>
+      {received && <time dateTime={r.created_at}>{date(r.created_at)}</time>}</div>
+    <Link className="replyLink" href={'/post/'+r.post_id+'#comment-'+r.id}>
+      <blockquote dir="auto">{received && <small>Your comment</small>}{r.excerpt}</blockquote>
       <p dir="auto">{r.body}</p>
       <span>Open conversation <Icon name="arrow"/></span>
     </Link>
   </article>
 }
 
-function Collection({p,initial,view,own}:{p:Profile,initial:Feed,view:Exclude<View,'insights'>,own:boolean}){
+function Collection({p,initial,view,own}:{p:Profile,initial:Feed,view:Listed,own:boolean}){
   const place='profile:'+p.id+':'+view
   const [start]=useState(()=>restored<{page:PageData,q:string}>(place))
   const [input,setInput]=useState(start?.value.q??'')
@@ -105,7 +107,7 @@ function Collection({p,initial,view,own}:{p:Profile,initial:Feed,view:Exclude<Vi
   const [loading,setLoading]=useState(!start && view!=='posts')
   const [error,setError]=useState('')
   const request=useRef(0)
-  const endpoint=view==='replies'?'/accounts/'+p.id+'/replies':view==='saved'?'/me/bookmarks':'/users/'+p.username
+  const endpoint=view==='received'?'/me/replies':view==='replies'?'/accounts/'+p.id+'/replies':view==='saved'?'/me/bookmarks':'/users/'+p.username
   const url=endpoint+'?sort='+(view==='top'?'top':'latest')+'&q='+encodeURIComponent(q)
   // The address and version the visible page came from. A restored page needs no request.
   const current=useRef(start?url+'#0':'')
@@ -148,25 +150,25 @@ function Collection({p,initial,view,own}:{p:Profile,initial:Feed,view:Exclude<Vi
     finally{if(id===request.current)setLoading(false)}
   }
   const empty=!page.posts?.length && !page.replies?.length
-  const intro=view==='saved'?'Save a post to read it here later.':view==='replies'?'No replies yet.':
+  const intro=view==='saved'?'Save a post to read it here later.':view==='received'?'No one has replied to your comments yet.':view==='replies'?(own?'You haven’t commented yet.':'No replies yet.'):
     own?'Share your first story':'No posts yet.'
   return <>
     <div className="collectionTools">
       <label><Glyph name="search"/><input type="search" maxLength={100} aria-label="Search this section"
-        placeholder={view==='replies'?'Search replies':view==='saved'?'Search saved posts':'Search posts'}
+        placeholder={view==='received'||view==='replies'?'Search replies':view==='saved'?'Search saved posts':'Search posts'}
         value={input} onChange={e=>setInput(e.target.value)}/></label>
       {own && (view==='posts'||view==='top') && <Write/>}
     </div>
     {page.posts?.map(post=><Story key={post.id} post={post}
       onPin={view==='posts'?()=>refresh(n=>n+1):undefined}
       onUnsave={view==='saved'?()=>setPage(prev=>({...prev,posts:prev.posts?.filter(item=>item.id!==post.id)})):undefined}/>)}
-    {page.replies?.map(r=><ReplyItem key={r.id} reply={r}/>)}
+    {page.replies?.map(r=><ReplyItem key={r.id} reply={r} received={view==='received'}/>)}
     {error && <p role="alert">{error} <button onClick={()=>refresh(n=>n+1)}>Retry</button></p>}
     {!loading && !error && empty && !page.next_cursor && <div className="panel emptyWriter">
-      <Glyph size={28} name={q?'search':view==='saved'?'saved':view==='replies'?'chat':'page'}/>
+      <Glyph size={28} name={q?'search':view==='saved'?'saved':view==='replies'||view==='received'?'chat':'page'}/>
       <h3>{q?'No results for “'+q+'”':intro}</h3>
       {q?<button onClick={()=>setInput('')}>Clear search</button>:view==='saved'?<Link href="/">Browse the feed</Link>:
-        own && view!=='replies' && <p>Once you publish, you can pin up to three posts here.</p>}
+        own && view!=='replies' && view!=='received' && <p>Once you publish, you can pin up to three posts here.</p>}
     </div>}
     {loading?<p role="status" className="muted">Loading…</p>:page.next_cursor &&
       <footer><button onClick={loadMore}>Load more <Icon name="down"/></button></footer>}
@@ -180,6 +182,9 @@ export function WriterPage({initial}:{initial:Feed}){
   const [editing,setEditing]=useState<'intro'|'about'|'links'|null>(null)
   const [view,setView]=useState<View>(()=>restored<View>('profile:'+p.id)?.value??'posts')
   useEffect(()=>{keep('profile:'+p.id,view)},[p.id,view])
+  const [sent,setSent]=useState(()=>!!restored<boolean>('replies:'+p.id)?.value)
+  useEffect(()=>{keep('replies:'+p.id,sent)},[p.id,sent])
+  const listed:Listed|null=view==='insights'?null:view==='replies' && own && !sent?'received':view
   const edit=own?setEditing:undefined
   const available=(Object.keys(views) as View[]).filter(key=>own || key==='posts' || key==='top' || (key==='replies' && p.show_replies))
   const isPrivate=(key:View)=>key==='saved'||key==='insights'||(key==='replies' && !p.show_replies)
@@ -196,9 +201,13 @@ export function WriterPage({initial}:{initial:Feed}){
             {views[key]}
           </button>)}
         </div>
-        {isPrivate(view) && <div className="privateLabel"><Glyph name="lock" size={14}/>
-          {view==='replies'?'Only you see this tab. Comments on posts are public.':'Only you can see this section.'}</div>}
-        {view==='insights'?<Insights/>:<Collection key={view} view={view} p={p} initial={initial} own={own}/>}
+        {view==='replies' && own && <div className="replyKinds" role="group" aria-label="Which replies">
+          <button aria-pressed={!sent} onClick={()=>setSent(false)}>Replies to you</button>
+          <button aria-pressed={sent} onClick={()=>setSent(true)}>Your comments</button>
+        </div>}
+        {(isPrivate(view) || listed==='received') && <div className="privateLabel"><Glyph name="lock" size={14}/>
+          {listed==='replies'?'Only you see this list. Comments on posts are public.':'Only you can see this section.'}</div>}
+        {!listed?<Insights/>:<Collection key={listed} view={listed} p={p} initial={initial} own={own}/>}
       </div>
     </div>}
     {editing && <EditProfile person={p} focus={editing} close={()=>setEditing(null)}/>}

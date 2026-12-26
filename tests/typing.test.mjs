@@ -1,13 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {empty,record,edit,dictate,pasted,pasteShortcut,blocked} from '../client/app/write/typing.ts'
+import {empty,record,edit,pasted,pasteShortcut,blocked,correction} from '../client/app/write/typing.ts'
+import {listenFrom,write} from '../client/app/write/voice.ts'
 import {scoreTyping} from '../server/src/scoring.ts'
+const dictate=(d,words)=>write(listenFrom(),d,words,'en-IN')
 
 test('paste shortcuts, replacements and drop',()=>{
-  for (const input of ['insertReplacementText','insertFromDrop','insertFromPaste','insertFromPasteAsQuotation']) assert.ok(blocked.test(input))
+  for (const input of ['insertFromDrop','insertFromPaste','insertFromPasteAsQuotation']) assert.ok(blocked.test(input))
   assert.ok(!blocked.test('insertText'))
   for(const shortcut of [{key:'v',ctrlKey:true},{key:'V',metaKey:true},{key:'Insert',shiftKey:true}]) assert.ok(pasteShortcut(shortcut))
   assert.equal(pasteShortcut({key:'v',ctrlKey:false,metaKey:false,shiftKey:false}),false)
+})
+test('one corrected word is allowed and a rewritten sentence is not',()=>{
+  assert.equal(pasted('I recieve it','I receive it','insertReplacementText'),false)
+  assert.equal(pasted('it is alot','it is a lot','insertReplacementText'),false)
+  assert.equal(pasted('we was late','Our whole family arrived late','insertReplacementText'),true)
+  assert.ok(correction('receive') && !correction('this is a new sentence'))
+  const d=empty()
+  edit(d,'recieve','insertText');edit(d,'receive','insertReplacementText')
+  // The log still covers every character, so the post is not refused as pasted.
+  assert.ok(d.keystroke_log.filter(([,t])=>t==='c').length>=d.body.length)
+})
+test('undoing a deletion does not count as typing the text again',()=>{
+  const d=empty(),text='abcde fghi'.repeat(10)
+  for(let i=1;i<=text.length;i++)edit(d,text.slice(0,i),'insertText')
+  edit(d,'','deleteContentBackward')
+  edit(d,text,'historyUndo')
+  assert.equal(d.keystroke_log.filter(([,t])=>'csn'.includes(t)).length,100)
+  assert.equal(scoreTyping(d.keystroke_log,100).breakdown.removed,0)
 })
 test('text arriving all at once counts as pasted, whatever the browser calls it',()=>{
   const long='x'.repeat(51)

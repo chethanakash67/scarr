@@ -96,8 +96,8 @@ export function safety(app:Express,o:{signedIn:RequestHandler,adminOnly:RequestH
       encode(avatar,'base64') AS photo_jpeg_base64,encode(cover_photo,'base64') AS cover_jpeg_base64 FROM users WHERE id=$1`)
     const data={
       exported_at:new Date().toISOString(),account,
-      posts:await list(`SELECT id,body,tag,created_at,deleted_at,score,score_breakdown,used_voice,pinned_at FROM posts WHERE user_id=$1 ORDER BY created_at`),
-      comments:await list('SELECT id,post_id,body,created_at,deleted_at FROM comments WHERE user_id=$1 ORDER BY created_at'),
+      posts:await list(`SELECT id,body,tags,created_at,deleted_at,round(score/20,2)::float8 AS score_out_of_5,used_voice,pinned_at FROM posts WHERE user_id=$1 ORDER BY created_at`),
+      comments:await list('SELECT id,post_id,reply_to,body,created_at,deleted_at FROM comments WHERE user_id=$1 ORDER BY created_at'),
       saved_posts:await list('SELECT post_id,saved_at FROM bookmarks WHERE user_id=$1 ORDER BY saved_at'),
       likes:await list('SELECT post_id,created_at FROM likes WHERE user_id=$1 ORDER BY created_at'),
       following:await list('SELECT u.username,f.created_at FROM follows f JOIN users u ON u.id=f.following_id WHERE f.follower_id=$1 ORDER BY f.created_at'),

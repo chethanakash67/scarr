@@ -27,7 +27,10 @@ const unavailable='email verification is not configured. please contact the site
 const invalid='that code is invalid or expired. request a new code if needed.'
 const conflict='this sign-in method is already connected to another account.'
 const usernameTaken='that username is taken. choose another.'
-const passwordExists='this account already has a password. sign in or use forgot password.'
+// The website offers the next step from these codes, so it never has to read the wording.
+const accountExists={code:'account_exists',error:'An account already exists with this email. Sign in, or change your password if you forgot it.'}
+const noAccount={code:'no_account',error:'No account exists with this email. Sign up to create one.'}
+const wrongPassword={code:'wrong_password',error:'Email or password is incorrect.'}
 const hourlyCodes=5
 const small=express.json({limit:'12kb'})
 const googleCookie='longhand_google'
@@ -70,16 +73,7 @@ async function issue(res:Response,secret:string,email:string,purpose:Purpose,sub
     return
   }
   const reply={challenge_id:id,purpose,expires_in:600,choose_name}
-  // Answer recovery requests independently of whether an account exists.
-  // Dispatch only to an account on file. Never return an OTP or log mail content.
-  if(purpose==='reset'){
-    res.status(202).json(reply)
-    try{
-      const {rows:[user]}=await db.query('SELECT email,email_key FROM users WHERE email_key=longhand_email_key($1)',[email])
-      if(user)await sendCode(isAdminKey(user.email_key)?user.email_key:user.email,purpose,code,id)
-    }catch{await db.query('DELETE FROM email_challenges WHERE id=$1',[id]);console.error('Password recovery email failed')}
-    return
-  }
+  // Never return a code or log mail content.
   try {await sendCode(email,purpose,code,id)}
   catch {
     await db.query('DELETE FROM email_challenges WHERE id=$1',[id])
@@ -128,7 +122,6 @@ async function googleAccount(c:PoolClient,email:string,sub:string,body?:unknown)
 }
 
 export async function identity(app:Express,{secret,secure,limit,session,signedIn,passwordLimit}:Config){
-  const dummy=await bcrypt.hash(randomUUID(),12)
   app.get('/auth/options',(_req,res)=>{
     const client_id=googleId()
     const nonce=client_id?randomBytes(32).toString('base64url'):null
@@ -141,8 +134,9 @@ export async function identity(app:Express,{secret,secure,limit,session,signedIn
   app.post('/auth/login',limit,small,async(req,res)=>{
     const data=login.parse(req.body)
     const {rows:[u]}=await db.query('SELECT id,username,password_hash,session_version,email_key FROM users WHERE email_key=longhand_email_key($1)',[data.email])
-    const ok=await bcrypt.compare(data.password,u?.password_hash??dummy)
-    if(!u?.password_hash || !ok){res.status(401).json({error:'check your email or password, or use Google'});return}
+    if(!u){res.status(404).json(noAccount);return}
+    // A member who only uses Google has no password yet. Changing it creates the first one.
+    if(!u.password_hash || !await bcrypt.compare(data.password,u.password_hash)){res.status(401).json(wrongPassword);return}
     if(isAdminKey(u.email_key)){
       if(data.email!==u.email_key){res.status(400).json({error:'use your primary Gmail address'});return}
       await issue(res,secret,u.email_key,'login',undefined,u)
@@ -157,8 +151,8 @@ export async function identity(app:Express,{secret,secure,limit,session,signedIn
     const person=names.parse(req.body)
     // Check everything before sending mail. The account is created by /auth/verify.
     confirm.parse(req.body)
-    const existing=await db.query('SELECT 1 FROM users WHERE email_key=longhand_email_key($1) AND password_hash IS NOT NULL',[email])
-    if(existing.rowCount){res.status(409).json({error:passwordExists});return}
+    const existing=await db.query('SELECT 1 FROM users WHERE email_key=longhand_email_key($1)',[email])
+    if(existing.rowCount){res.status(409).json(accountExists);return}
     if(!await usernameFree(person.username,email)){res.status(409).json({error:usernameTaken});return}
     await issue(res,secret,email,'signup')
   })
@@ -170,7 +164,7 @@ export async function identity(app:Express,{secret,secure,limit,session,signedIn
       FROM users WHERE id=$1 AND session_version=$2`,[res.locals.uid,res.locals.sessionVersion])
     if(!user){res.status(401).json({error:'Please sign in again.'});return}
     if((mode==='change')!==!!user.password_hash){
-      res.status(409).json({error:'Your sign-in methods changed. Reopen Settings.'});return
+      res.status(409).json({error:'Your sign-in methods changed. Check the form and try again.'});return
     }
     if(user.password_hash && (!current_password || !await bcrypt.compare(current_password,user.password_hash))){
       res.status(400).json({error:'Check your current password and try again.'});return
@@ -179,7 +173,10 @@ export async function identity(app:Express,{secret,secure,limit,session,signedIn
   })
   app.post('/auth/forgot',limit,small,async(req,res)=>{
     const {email}=z.object({email:emailSchema}).parse(req.body)
-    await issue(res,secret,email,'reset')
+    const {rows:[user]}=await db.query('SELECT email,email_key FROM users WHERE email_key=longhand_email_key($1)',[email])
+    if(!user){res.status(404).json(noAccount);return}
+    // Only ever write to the address on file.
+    await issue(res,secret,isAdminKey(user.email_key)?user.email_key:user.email,'reset')
   })
   app.post('/auth/google',limit,small,async(req,res)=>{
     const clientId=googleId()
@@ -300,10 +297,10 @@ export async function identity(app:Express,{secret,secure,limit,session,signedIn
           }
         }
         if(purpose==='reset' && !current){await reject(400,invalid);return}
-        if(purpose==='signup' && current?.password_hash){
+        if(purpose==='signup' && current){
           await c.query('DELETE FROM email_challenges WHERE id=$1',[id])
           await c.query('COMMIT')
-          res.status(409).json({error:passwordExists})
+          res.status(409).json(accountExists)
           return
         }
         const hash=await bcrypt.hash(data.password,12)

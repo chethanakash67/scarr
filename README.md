@@ -103,16 +103,19 @@ Add the public address to the authorized JavaScript origins of the Google client
 
 ## How it works
 
-The home feed loads eight posts at a time. Guests start on Latest. Members start on For you and can change this in Settings. Following shows only accounts the viewer follows. Latest is chronological and Most liked sorts by post likes. These rankings can change during pagination. The browser removes duplicates. Select a username to see posts and the rounded average of visible scores. Select a post or timestamp for its permalink. Click **typed by hand** for the five components. Sign-in resumes the pending like or opens the writer.
+The home feed loads eight posts at a time. Guests start on Latest. Members start on For you and can change this in Settings. Following shows only accounts the viewer follows. Latest is chronological and Most liked sorts by post likes. These rankings can change during pagination. The browser removes duplicates. Select a username to see posts and the rounded average of visible scores. Select a post for its permalink. Post and comment times are stored and returned by the API but not shown for now. Each post shows one score out of 5, such as **written by hand: 3.95 / 5**. How it was worked out stays on the server. Sign-in resumes the pending like or opens the writer.
 
 | API | Access |
 | --- | --- |
 | POST /auth/signup, /auth/login, /auth/logout and GET /auth/me | Session management |
 | GET /posts?cursor=…&sort=home, for-you, following, latest or top | Public, with viewer-specific like state |
 | GET /posts/:id and GET /users/:username?cursor=… | Public |
-| GET /posts?q=…&tag=technical | Public, combines with any sort. q also matches tag names |
-| POST /posts | Signed in, sends body, keystroke_log and optional used_voice and tag |
+| GET /posts?q=…&tag=technical | Public, combines with any sort. q also matches tag names. The website uses only the tag for now. A post matches if any of its tags does |
+| GET /people?q=…&cursor=… | Public, members whose name or username matches |
+| GET /me/replies?q=…&cursor=… | Signed in, replies to your comments |
+| POST /posts | Signed in, sends body, keystroke_log and optional used_voice, voice_log and up to three tags. Returns the id and score |
 | POST and DELETE /posts/:id/like | Signed in, idempotent |
+| PATCH /posts/:id | Author only, for 30 minutes after publishing. Sends body, tags and the keystroke_log of this edit |
 | DELETE /posts/:id | Author or admin, sets deleted_at |
 | GET /admin/summary | Admin only, totals for members, posts and comments |
 | GET /admin/users?q=...&cursor=... | Admin only, searchable members with email, join date, post count and status |
@@ -122,29 +125,39 @@ The home feed loads eight posts at a time. Guests start on Latest. Members start
 
 Passwords use bcrypt at cost 12 with an 8-character minimum and a 72-byte ceiling. Sessions use signed seven-day JWTs in HTTP-only SameSite=Lax cookies. Logout clears the browser cookie. A password reset revokes existing sessions. Otherwise a copied token can remain valid until expiry. Zod validates requests, Helmet sets API headers, and CORS plus an origin check restrict browser writes. The default limits are 30 authentication attempts and 12 post attempts per IP per 15 minutes.
 
+Writers can correct a post for 30 minutes after publishing, from **edit** on the post. The server checks the time and accepts only typed changes: the edit needs about as many typed characters as it adds to the old text. Dictation is not offered while editing. The new keys are added to the stored log and the post is scored again. An edit never touches the unpublished draft.
+
 After trimming outer whitespace, the body must have 80–5,000 Unicode code points. The writer holds up to 5,000 code points including spaces. Text is rendered as plain text. There are no embeds. Drafts and their timing data persist per user in localStorage on this browser until publish or clearing site data. Tabs share one draft and follow each other's edits. They are readable on the device, including after logout. Avoid shared devices for sensitive drafts. Soft deletion removes a story from public queries and averages. It leaves its body, likes and event log in PostgreSQL.
 
 ### The score is a signal, never proof
 
-The client records up to 20,000 pairs of elapsed milliseconds and type. The log never contains letters. The submitted body is stored separately. Types are c for a normal character, s for . ! ?, b for backward deletion, d for forward deletion, n for newline, p for blocked insertion, f for focus loss and g for return. The server stores the raw log and five subscores and ignores client scores. Public queries omit logs. Typing patterns can still be sensitive.
+The client records up to 20,000 pairs of elapsed milliseconds and type. The log never contains letters. The submitted body is stored separately. Types are c for a normal character, s for . ! ?, b for backward deletion, d for forward deletion, n for newline, p for blocked insertion, f for focus loss and g for return. The server stores the raw log, the subscores and the total, and ignores client scores. The API returns only the total. Logs and subscores never leave it. Typing patterns can still be sensitive.
 
 `server/src/scoring.ts` contains the pure calculation. Event intervals are clipped to 30–5,000 ms. The first key has no preceding rhythm gap. Non-key events contribute elapsed time without becoming keys. An original key gap over five seconds is excluded from active time before its clipped duration could disguise it.
 
 | Component | Maximum | Calculation |
 | --- | ---: | --- |
-| Editing | 25 | (b+d)/c. Zero earns 5, rising linearly to 25 at 3%. Through 25% earns 25, above 25% through 50% earns 18, higher earns 10. |
-| Rhythm | 25 | Population standard deviation divided by mean key gap. Zero through 0.3, linear to 25 at 0.6. |
-| Sentence pauses | 20 | Median key gap after a sentence ending divided by overall median key gap. Zero at or below 1 or without data, linear to 20 at 2. |
-| Speed | 15 | (c/5) divided by active minutes. Linear up to 15 WPM, full through 110, linear down to zero at 150. |
+| Removed text | 40 | (characters written − characters published) / characters written. Typing “hello iam chethan” and publishing “hello iam” removes 8 of 17. Zero earns nothing, rising linearly to 40 at 10% and staying there. |
+| Rhythm | 20 | Population standard deviation divided by mean key gap. Zero through 0.3, linear to 20 at 0.6. |
+| Sentence pauses | 15 | Median key gap after a sentence ending divided by overall median key gap. Zero at or below 1 or without data, linear to 15 at 2. |
+| Speed | 10 | (c/5) divided by active minutes. Linear up to 15 WPM, full through 110, linear down to zero at 150. |
 | Session | 15 | Deduct 5 per blocked insertion, 5 for over 300 characters without a gap above two seconds, and 3 per focus return after a loss with over 40 inserted characters in three seconds. Floor at zero. |
 
-The final sum is rounded once and clamped to 0–100. The interpolation below 3% corrections, zero rhythm points for CV 0.2–0.3 and the ramp below 15 WPM fill unspecified ranges. When there are no normal character events, all components are zero. Automated typing scripts can fake event logs and the score. A high number cannot establish authorship or factual accuracy.
+The sum is clamped to 0–100, kept to two decimals and divided by 20 to show it out of 5. After migrations, `server/src/score.ts` scores posts from an older rule again using their saved logs. Dictated words count as written, estimated from the average word length in the post. Zero rhythm points for CV 0.2–0.3 and the ramp below 15 WPM fill unspecified ranges. When there are no normal character events, all components are zero. Automated typing scripts can fake event logs and the score. A high number cannot establish authorship or factual accuracy.
 
 ### Mic and paste limits
 
-Use **dictate** to append speech in the selected language and **stop** to review it. The Web Speech API is browser-dependent and may send audio to the browser vendor's service. Scarr does not upload, publish or store audio. If unsupported or permission is denied, typing still works. A voice-assisted label stays with a draft once speech is added, until all of its text is deleted. Speech adds no artificial typing events. Voice-only posts start at zero and mixed posts use the actual recorded typing activity. This score is not the percentage of words typed.
+Use **dictate** to append speech in the selected language and **stop** to review it. The Web Speech API is browser-dependent and may send audio to the browser vendor's service. Scarr does not upload, publish or store audio. If unsupported or permission is denied, typing still works. A post says **written by hand**, **spoken aloud** or **written & spoken** before its score. A draft counts as spoken once speech is added, until all of its text is deleted. Speech adds no artificial typing events. This score is not the percentage of words typed.
 
-Posts and comments must be typed. Posts can also be dictated. The writer prevents Ctrl/Cmd+V, Shift+Insert, paste events including context-menu paste, dropped text and detectable beforeinput replacements. It also checks the resulting input when beforeinput was not cancelable. A single insertion of more than 50 characters is refused whatever the browser calls it, because clipboard suggestions, extensions and writing assistants can look like typing. While a phone keyboard is composing, only the text it adds counts, so it can punctuate a spoken phrase. Comments follow the same rule. The API refuses a post without voice when its log has fewer typed characters than the text. Nothing can stop someone retyping text from another screen. Mobile keyboards, IMEs, voice typing, accessibility tools and autofill may look like normal typing or a paste. A legitimate correction may be blocked. Direct API clients can fabricate both the timing log and voice flag. Never use this heuristic alone to penalize a writer.
+While you speak, the writer records pairs of silence in milliseconds and the number of words that followed, never the words or audio. `client/app/write/voice.ts` uses those silences to add commas, full stops and capitals, because the speech service returns plain words. A pause after a word like “the” or “because” is treated as thinking and does not end the sentence. In English you can also say “comma”, “full stop”, “question mark”, “new line” or “new paragraph”. If the browser stops listening after a silence, dictation starts again by itself until you choose **stop** or say nothing for a minute. The writer turns on the browser's spelling check. Words the service misheard still need correcting by hand.
+
+`server/src/voice.ts` scores the spoken part out of 100: pauses to think 40, filler and repeated words 20, speaking rhythm 25 and speaking pace 15. A post that is both typed and spoken blends both scores by their share of the text. Voice posts from before migration 011 have no pauses saved, so only their typed part counts.
+
+Posts and comments must be typed. Posts can also be dictated. The writer prevents Ctrl/Cmd+V, Shift+Insert, paste events including context-menu paste, dropped text and detectable beforeinput replacements. Choosing a correction of up to three words from the browser's spelling menu is allowed. It also checks the resulting input when beforeinput was not cancelable. A single insertion of more than 50 characters is refused whatever the browser calls it, because clipboard suggestions, extensions and writing assistants can look like typing. While a phone keyboard is composing, only the text it adds counts, so it can punctuate a spoken phrase. Comments, replies, the headline and About follow the same rule, checked only in the browser. The API refuses a post without voice when its log has fewer typed characters than the text. Nothing can stop someone retyping text from another screen. Mobile keyboards, IMEs, voice typing, accessibility tools and autofill may look like normal typing or a paste. A legitimate correction may be blocked. Direct API clients can fabricate both the timing log and voice flag. Never use this heuristic alone to penalize a writer.
+
+### Opening animation
+
+The first page of a visit plays a two-second animation from `client/app/intro.tsx`. It is skipped later in the same tab, after a click, and for anyone whose device asks for reduced motion.
 
 ### Implementation references
 
@@ -152,15 +165,15 @@ Posts and comments must be typed. Posts can also be dictated. The writer prevent
 
 ## Profiles, social connections and comments
 
-**Edit profile** updates your public name, handle, photo, cover image or colour, headline, About, pronouns, location and website. Work, education, up to six writing topics, five languages and four additional links are optional. All of these details are public when provided. Names may repeat and contain spaces. Usernames are unique, stored lowercase and contain 3–24 ASCII letters, digits or underscores. Changing your username changes your profile link. Follows, posts and appreciations are tied to the account ID. Migration 005 prompts accounts matching the old reader_ plus 12 hexadecimal digits pattern to confirm their own names. Other existing accounts can set a name in the editor.
+**Edit profile** updates your public name, photo, cover image or colour, headline, About, pronouns, location and website. Work, education, up to six writing topics, five languages and four additional links are optional. All of these details are public when provided. Names may repeat and contain spaces. Usernames are unique, stored lowercase and contain 3–24 ASCII letters, digits or underscores. A username is chosen once and cannot be changed, so profile links keep working. Follows, posts and appreciations are tied to the account ID. Migration 005 prompts accounts matching the old reader_ plus 12 hexadecimal digits pattern to confirm their own names. Other existing accounts can set a name in the editor.
 
 ### Experience tags and search
 
-A writer can add one optional tag, such as Technical, Interviews, Travel or Mental health. The feed has a search box and a tag filter, and a tag on a post opens similar posts. Search looks in the text and in tag names. From Home it covers every post. On a chosen tab it stays within that tab. The list lives in `server/src/tags.ts` and `client/app/tags.ts`. Change both. Removing a tag that posts already use hides it on those posts. Posts from before migration 009 have no tag.
+A writer can add up to three optional tags, such as Technical, Interviews, Travel or Mental health. Hover over a chosen tag to remove it before publishing. On touch screens the cross is always visible. A tag on a post opens similar posts. The search box in the feed finds members by name or username. Searching post text is still available in the API. The list lives in `server/src/tags.ts` and `client/app/tags.ts`. Change both. Removing a tag that posts already use hides it on those posts. Posts from before migration 009 have no tag.
 
 ### Notifications
 
-The bell in the header counts new likes, comments and followers since you last opened it. Likes are grouped by post. Settings has a switch for each kind. Nothing is emailed, and appreciations stay anonymous. Notifications are read from the likes, comments and follows themselves, so undoing one removes it, and blocked members never appear. Activity from before migration 010 counts as seen. The count refreshes on each page, when the tab returns and once a minute.
+The bell in the header counts new likes, comments, replies and followers since you last opened it. Likes are grouped by post. Settings has a switch for each kind, and replies share the one for comments. Nothing is emailed, and appreciations stay anonymous. Notifications are read from the likes, comments and follows themselves, so undoing one removes it, and blocked members never appear. Activity from before migration 010 counts as seen. The count refreshes on each page, when the tab returns and once a minute.
 
 Endpoints: GET /me/notifications?cursor=…, GET /me/notifications/unread and POST /me/notifications/seen.
 
@@ -174,7 +187,9 @@ Endpoints: POST and DELETE /accounts/:id/block, GET /me/blocks, POST /reports, G
 
 **Settings & privacy** shows the signed-in member's email and sign-in methods. Birth date is optional and private. Sharing a birthday reveals only the day and month. Members can select a home feed and sign out of all devices.
 
-**Posts** shows up to three pinned posts first, then recent posts. Open your profile's Posts section to pin or unpin a story. Most liked ranks posts by likes. Search filters the selected section. Replies is visible only to the author unless they enable it in Settings. Individual comments remain public on the original posts.
+**Posts** shows up to three pinned posts first, then recent posts. Open your profile's Posts section to pin or unpin a story. Most liked ranks posts by likes. Search filters the selected section. Replies is visible only to the author unless they enable it in Settings. Individual comments remain public on the original posts. On your own profile the tab opens on **Replies to you**, which only you see, with **Your comments** beside it.
+
+**Snapshot** on your own profile draws a picture with your name, username, profile link, appreciations, followers and posts. You can share or download it. A picture cannot hold a working link, so profile links also have a preview image at /u/:username/opengraph-image for sites such as LinkedIn. Its address comes from CLIENT_ORIGIN.
 
 **Saved** lists your bookmarks in the order you saved them. **Insights** shows your published word count, post count, likes and comments received, plus daily publishing activity over 28 UTC days. Both sections are private. Deleted content is excluded.
 
@@ -188,11 +203,11 @@ The writer tools draw on [Medium's story pins](https://help.medium.com/hc/en-us/
 
 The desktop sidebar and mobile My profile control use the signed-in account summary. Click a username to open a public profile. Follower counts open paginated public lists. The active account can follow and unfollow other writers. Recent writers are selected from visible posts.
 
-Comments are public plain text, 1–1,000 Unicode code points. Open comments to read them or sign in to write one. A sign-in started here returns to that post and focuses the comment box. A follow started as a guest finishes after sign-in. A writer can delete their own comments. An administrator can delete any comment. Deleting a post hides its thread. Comment text has no typing score.
+Comments are public plain text, 1–1,000 Unicode code points. Open comments to read them or sign in to write one. A sign-in started here returns to that post and focuses the comment box. A follow started as a guest finishes after sign-in. **Reply** answers a comment. Replies sit under the comment that started the conversation, and a deleted comment with replies leaves a placeholder. A writer can delete their own comments. An administrator can delete any comment. Deleting a post hides its thread. Comment text has no typing score.
 
 Run migrations before starting the API. The Windows launcher runs them automatically.
 
-Public reads include GET /writers, GET /users/:username/followers, GET /users/:username/following and GET /posts/:id/comments. Lists accept a cursor. Session-required writes use POST or DELETE /users/:username/follow, POST /posts/:id/comments and DELETE /posts/:id/comments/:comment.
+Public reads include GET /writers, GET /users/:username/followers, GET /users/:username/following GET /posts/:id/comments and GET /posts/:id/comments/:comment/replies. Lists accept a cursor. Session-required writes use POST or DELETE /users/:username/follow, POST /posts/:id/comments with an optional reply_to, and DELETE /posts/:id/comments/:comment.
 
 ## Administrator access
 
@@ -208,7 +223,7 @@ To delete an account, type the exact username to confirm permanent removal of th
 
 ## Passwords in Settings
 
-Open **Profile → Settings & privacy**. Google-only members see **Create password**. Once the account has a password, it shows **Change password** on every sign-in method. To change an existing password, enter the current one first. Use Forgot password from the sign-in screen if you cannot remember it.
+Open **Profile → Settings & privacy**. Google-only members see **Create password**. Once the account has a password, however it was created, it shows **Change password**. To change an existing password, enter the current one first. Use Forgot password from the sign-in screen if you cannot remember it.
 
 Both actions need matching new passwords and a six-digit code sent to the account email. The code expires in ten minutes and allows five incorrect attempts. Request a replacement after one minute. A successful save keeps Google connected, renews the current session and signs out other devices. Without email delivery, passwords stay unchanged.
 
@@ -229,9 +244,9 @@ For Google, set the app name to **Scarr** in Google Auth Platform under Branding
 For email, verify the sending domain with Resend. The default onboarding@resend.dev testing sender only delivers to your own Resend account address. Keep secrets out of client settings and source control. Without working email delivery, nobody can sign up and administrators cannot sign in. Existing members can still sign in. Set the same variables in the deployment environment.
 
 - GET /auth/options returns public provider settings and a short-lived Google nonce. POST /auth/google checks the credential. For Google addresses outside Gmail or managed domains, linking an existing password profile also requires proof of mailbox ownership.
-- POST /auth/signup accepts email, password, confirm_password and required username and display_name. It sends a code and creates nothing until POST /auth/verify succeeds. POST /auth/login accepts email and password, and returns a session without a code except for administrators.
+- POST /auth/signup accepts email, password, confirm_password and required username and display_name. It sends a code and creates nothing until POST /auth/verify succeeds. POST /auth/login accepts email and password, and returns a session without a code except for administrators. A failed sign-in returns 404 with code no_account when the address has no account, and 401 with code wrong_password otherwise, including for members who only use Google. Signing up with an address that has an account returns 409 with code account_exists. These answers let anyone check whether an address is registered, so they count towards the sign-in limit.
 - A Google 202 response with needs_profile asks for a second POST /auth/google with the credential, username and display_name. That sends a code to the Google address, and the account is created once it is verified. Existing Google members sign in without a code. Linking Google to an existing password account on an address outside Gmail or a managed domain still asks for one code, once. A 202 response with challenge_id means email verification is pending. POST /auth/verify accepts challenge_id, purpose and a six-digit code. Include the matching passwords for signup and reset and both names for signup or a Google challenge with choose_name. Codes expire in ten minutes, allow five guesses and have a one-minute resend interval, with at most five codes an hour for each mailbox and purpose. Only the mailbox receives the code.
-- POST /auth/forgot starts password recovery. A successful reset revokes old sessions. Signed-in Google users can create their first password in Settings.
+- POST /auth/forgot starts password recovery and also adds a first password for members who only use Google. It returns no_account for an unknown address. A successful reset revokes old sessions. Signed-in Google users can create their first password in Settings.
 - Email keys ignore case and outer whitespace. Consumer Gmail and Googlemail addresses also ignore dots and plus tags. Other domains retain dots and tags. Migration 003 stops if old accounts conflict, so administrators can review ownership without automatically merging profiles. Back up your database before upgrades.
 - On the first verified Google link to an account with an unverified password, that old password and its sessions are retired. The same user ID, posts and connections remain. Use Create password in Settings to add a verified password.
 

@@ -17,6 +17,7 @@ function message(n:Notice){
   const others=n.total-1
   if(n.kind==='follow')return ' started following you'
   if(n.kind==='comment')return ' commented on your post'
+  if(n.kind==='reply')return ' replied to your comment'
   return (others?' and '+others+(others===1?' other':' others'):'')+' liked your post'
 }
 const place='notifications'
@@ -51,13 +52,13 @@ export function NoticeList({initial}:{initial:Notices}){
     finally{setBusy(false)}
   }
   return <><Back/><section className="panel notices"><h1>Notifications</h1>
-    {items.map(n=><Link key={n.key} className={'notice'+(n.unread?' unread':'')} href={n.kind==='follow'?'/u/'+n.username:'/post/'+n.post_id}>
+    {items.map(n=><Link key={n.key} className={'notice'+(n.unread?' unread':'')} href={n.kind==='follow'?'/u/'+n.username:'/post/'+n.post_id+(n.comment_id?'#comment-'+n.comment_id:'')}>
       <Initial name={n.display_name||n.username} id={n.user_id} version={n.avatar_version}/>
       <span><span className="said"><b dir="auto">{n.display_name||'@'+n.username}</b>{message(n)}{n.unread && <em>new</em>}</span>
         {n.comment && <q dir="auto">{n.comment}</q>}
         {n.excerpt && <small dir="auto">{n.excerpt}</small>}
         <Time date={n.at}/></span></Link>)}
-    {!items.length && <p>Nothing yet. Likes, comments and new followers will show up here.</p>}
+    {!items.length && <p>Nothing yet. Likes, comments, replies and new followers will show up here.</p>}
     {error && <p role="alert">{error}</p>}
     {cursor && <footer><button disabled={busy} onClick={load}>{busy?'loading…':'load more'}<Icon name="down"/></button></footer>}
     <p className="muted">Choose what you hear about in Settings, on your profile.</p>

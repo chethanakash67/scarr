@@ -3,6 +3,7 @@ import {useEffect,useState,type FormEvent} from 'react'
 import {api,feedLabels,type Profile,type Settings} from './model'
 import {Cover,Glyph} from './profile-art'
 import {Modal} from './shell'
+import {TypedField} from './typed-field'
 import {PasswordSettings} from './password-settings'
 import {BlockedPeople,DownloadData,LeaveScarr} from './safety'
 
@@ -31,7 +32,6 @@ export function EditProfile({person:p,close,focus}:{person:Profile,close:()=>voi
     field?.focus({preventScroll:true})
     field?.scrollIntoView({block:'center'})
   },[focus])
-  const [username,setUsername]=useState(p.username)
   const [name,setName]=useState(p.display_name||'')
   const [theme,setTheme]=useState(p.theme)
   const [cover,setCover]=useState<string|null>()
@@ -67,7 +67,7 @@ export function EditProfile({person:p,close,focus}:{person:Profile,close:()=>voi
   return <Modal title="Edit profile" close={close}>
     <form className="editProfile editWriter" onSubmit={submit}>
       <Cover theme={theme} url={coverUrl}>
-        <span className="portrait" style={preview?{backgroundImage:'url('+preview+')'}:{}}>{!preview && Array.from(name||username||'S')[0].toUpperCase()}</span>
+        <span className="portrait" style={preview?{backgroundImage:'url('+preview+')'}:{}}>{!preview && Array.from(name||p.username)[0].toUpperCase()}</span>
       </Cover>
       <div className="photoControls">
         <label><Glyph name="camera"/>Change photo<input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy}
@@ -85,24 +85,24 @@ export function EditProfile({person:p,close,focus}:{person:Profile,close:()=>voi
       <div className="fieldPair">
       <label>Name<input required maxLength={60} name="display_name" autoComplete="name" value={name}
         onChange={e=>setName(e.target.value)}/><small>Spaces are welcome. Others can use the same name.</small></label>
-      <label>Username<input required name="username" value={username} autoComplete="username" onChange={e=>setUsername(e.target.value.toLowerCase())}
-        pattern="[a-zA-Z0-9_]{3,24}" maxLength={24}/><small>3–24 letters, numbers or underscores. Your profile link will change with your username.</small></label>
+      <label>Username<input value={p.username} disabled/><small>Your username can’t be changed, so links to your profile keep working.</small></label>
       </div>
-      <label>Headline<input maxLength={100} name="headline" defaultValue={p.headline} placeholder="A line about you or your writing"/></label>
-      <label>About<textarea name="about" maxLength={600} defaultValue={p.about} rows={4} placeholder="What would you like readers to know?"/></label>
+      <TypedField label="Headline" name="headline" max={100} initial={p.headline} example="Night-shift nurse who writes about small wins and hard days"/>
+      <TypedField label="About" name="about" max={600} rows={4} initial={p.about}
+        example="I left a bank job at 29 to open a tea stall. I write about what went wrong first, and what I would do again."/>
       <div className="fieldPair">
-      <label>Pronouns<input name="pronouns" maxLength={32} defaultValue={p.writer.pronouns}/></label>
-      <label>Location<input name="location" maxLength={80} defaultValue={p.location}/></label>
+      <label>Pronouns<input name="pronouns" maxLength={32} defaultValue={p.writer.pronouns}/><small>Example: she/her</small></label>
+      <label>Location<input name="location" maxLength={80} defaultValue={p.location}/><small>Example: Vijayawada, India</small></label>
       </div>
       <h3>Background & interests</h3>
       <div className="fieldPair">
-        <label>Work<input name="work" maxLength={100} defaultValue={p.writer.work}/></label>
-        <label>Education<input name="education" maxLength={100} defaultValue={p.writer.education}/></label>
+        <div className="typedField"><label>Work<input name="work" aria-describedby="work-example" maxLength={100} defaultValue={p.writer.work}/></label><small id="work-example">Example: Software tester at a startup</small></div>
+        <div className="typedField"><label>Education<input name="education" aria-describedby="education-example" maxLength={100} defaultValue={p.writer.education}/></label><small id="education-example">Example: B.Com, Andhra University</small></div>
       </div>
       <label>Topics you write about<input name="topics" defaultValue={p.writer.topics?.join(', ')}/>
-        <small>Up to six topics, separated by commas.</small></label>
+        <small>Example: travel, family, first jobs. Up to six, separated by commas.</small></label>
       <label>Languages<input name="languages" defaultValue={p.writer.languages?.join(', ')}/>
-        <small>Up to five languages, separated by commas.</small></label>
+        <small>Example: Telugu, English. Up to five, separated by commas.</small></label>
       <h3>Links</h3>
       <label>Website<input name="website" maxLength={300} type="url" placeholder="https://" defaultValue={p.website}/></label>
       {links.map((link,i)=><div className="editLink" key={i}>
@@ -130,8 +130,9 @@ export function ProfileSettings({close}:{close:()=>void}){
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [dob,setDob]=useState('')
+  const load=()=>api<Settings>('/me/settings')
   useEffect(()=>{
-    api<Settings>('/me/settings').then(s=>{setDob(s.dob??'');setData(s)}).catch(e=>setError(e.message))
+    load().then(s=>{setDob(s.dob??'');setData(s)}).catch(e=>setError(e.message))
   },[])
   async function save(e:FormEvent<HTMLFormElement>){
     e.preventDefault()
@@ -151,7 +152,7 @@ export function ProfileSettings({close}:{close:()=>void}){
   }
   const passwordAction=data?.password_set?'Change password':'Create password'
   return <Modal title={{main:'Settings & privacy',password:passwordAction,blocked:'Blocked accounts',leave:'Delete my account'}[view]} close={close}>
-    {data && passwordOpen && <PasswordSettings account={data} onBack={()=>setPasswordOpen(false)} onSaved={()=>{
+    {data && passwordOpen && <PasswordSettings account={data} onBack={()=>setPasswordOpen(false)} onStale={()=>load().then(setData)} onSaved={()=>{
       setData({...data,password_set:true})
       setMessage(data.password_set?'Password changed.':'Password created. You can now sign in with email or Google.')
       setPasswordOpen(false)
@@ -172,7 +173,7 @@ export function ProfileSettings({close}:{close:()=>void}){
       <small>For you gives priority to people you follow and writers who receive appreciations.</small>
       <h3>Notifications</h3>
       <label className="check"><input type="checkbox" name="notify_likes" defaultChecked={data.notify_likes!==false}/>Likes on my posts</label>
-      <label className="check"><input type="checkbox" name="notify_comments" defaultChecked={data.notify_comments!==false}/>Comments on my posts</label>
+      <label className="check"><input type="checkbox" name="notify_comments" defaultChecked={data.notify_comments!==false}/>Comments on my posts and replies to me</label>
       <label className="check"><input type="checkbox" name="notify_follows" defaultChecked={data.notify_follows!==false}/>New followers</label>
       <small>These appear under the bell. Scarr doesn’t email you about them.</small>
       <h3>Profile visibility</h3>

@@ -1,5 +1,6 @@
 import {readFile, readdir} from 'node:fs/promises'
 import {db} from './db.js'
+import {rescore} from './score.js'
 const path = new URL('../migrations/',import.meta.url)
 const conn = await db.connect()
 try {
@@ -13,8 +14,12 @@ try {
     console.log('applied',name)
   }
   await conn.query('COMMIT')
+  try{
+    const count=await rescore(db)
+    if(count)console.log('scored '+count+' older posts again')
+  }catch(err){console.warn('older posts keep their previous score for now:',(err as Error).message)}
 } catch(err) {
-  await conn.query('ROLLBACK')
+  await conn.query('ROLLBACK').catch(()=>{})
   throw err
 } finally {
   conn.release()

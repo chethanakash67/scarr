@@ -6,6 +6,10 @@ const own=Object.values(networkInterfaces()).flatMap(list=>list??[]).filter(a=>a
 const config:NextConfig={
   allowedDevOrigins:own,
   devIndicators:false, poweredByHeader:false,
+  // Stops other sites from showing Scarr inside a frame and tricking members into clicking.
+  async headers(){return [{source:'/((?!api/).*)',headers:[
+    {key:'X-Frame-Options',value:'DENY'},{key:'X-Content-Type-Options',value:'nosniff'}
+  ]}]},
   async rewrites(){return [{source:'/api/:path*',destination:api+'/:path*'}]}
 }
 export default config

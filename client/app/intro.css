@@ -1,0 +1,32 @@
+/* The opening animation takes two seconds: text on a line, a falling pen, then the site. */
+.nib{width:7px;height:28px;flex:none;transform:rotate(32deg);margin:0 7px 0 3px}
+.intro{display:none}
+html[data-intro] .intro{display:block;position:fixed;inset:0;z-index:50;overflow:hidden;animation:introGone 0s 2.05s forwards}
+html[data-intro] .nib:not(.introPen){animation:introNib 2.05s steps(1,end) both}
+.introPage{position:absolute;inset:0;background:#fff;animation:introFade .4s 1.6s ease-in-out both}
+.intro p{position:absolute;left:0;right:0;bottom:calc(50% + 12px);margin:0;text-align:center;white-space:nowrap;
+  font:italic 600 clamp(23px,6.2vw,54px)/1.2 var(--serif);letter-spacing:-.02em;color:var(--ink);animation:introText 1.15s both}
+.intro i{position:absolute;left:50%;top:50%;width:min(460px,76vw);height:2px;margin-left:calc(min(460px,76vw)/-2);border-radius:2px;
+  background:linear-gradient(90deg,transparent,var(--ink) 18% 82%,transparent);animation:introGround 1.5s both}
+.introPen{position:absolute;left:50%;top:50%;width:36px;height:150px;margin:-150px 0 0 -18px;
+  animation:introPen 1.6s .3s both}
+@keyframes introGone{to{visibility:hidden}}
+@keyframes introNib{from{opacity:0}to{opacity:1}}
+@keyframes introFade{to{opacity:0}}
+@keyframes introText{
+  0%{opacity:0;transform:translateY(8px)}
+  20%,42%{opacity:1;transform:none;animation-timing-function:ease-in}
+  100%{opacity:0;transform:translateY(-38vh)}
+}
+@keyframes introGround{
+  0%{transform:scaleX(0);opacity:1;animation-timing-function:ease-out}
+  25%,75%{transform:none;opacity:1}
+  100%{transform:scaleX(.4);opacity:0}
+}
+@keyframes introPen{
+  0%{transform:translateY(calc(-50vh - 20px)) rotate(14deg);animation-timing-function:cubic-bezier(.5,0,.9,.6)}
+  42%{transform:none;animation-timing-function:ease-out}
+  49%{transform:translateY(-12px) rotate(-5deg);animation-timing-function:ease-in}
+  56%,62%{transform:none;animation-timing-function:cubic-bezier(.6,0,.2,1)}
+  100%{transform:translate(calc(var(--pen-x,40px) - 50vw),calc(var(--pen-y,40px) - 50vh + 75px)) rotate(32deg) scale(var(--pen-size,.187))}
+}

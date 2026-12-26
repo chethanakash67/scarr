@@ -18,7 +18,7 @@ function NameQuestion({field,names,change,busy}:{
     <input name="username" required pattern="[a-zA-Z0-9_]{3,24}" maxLength={24} autoComplete="username"
       placeholder="Choose a unique username" value={names.username} readOnly={busy}
       onChange={e=>change({...names,username:e.target.value.toLowerCase()})}/>
-    <small>3–24 letters, numbers or underscores. No spaces.</small>
+    <small>3–24 letters, numbers or underscores. No spaces. You can’t change it later.</small>
   </label>
 }
 
@@ -75,9 +75,12 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
   const [code,setCode]=useState('')
   const [googleSignup,setGoogleSignup]=useState(false)
   const [error,setError]=useState('')
+  // What to offer beside an error: a new password, or a new account.
+  const [offer,setOffer]=useState<'password'|'signup'|null>(null)
   const [notice,setNotice]=useState('')
   const [busy,setBusy]=useState(false)
   const [seconds,setSeconds]=useState(0)
+  const [opening,setOpening]=useState(false)
   const form=useRef<HTMLFormElement>(null)
   const prev=useRef(step)
   const registration=useRef<Record<string,FormDataEntryValue>>({})
@@ -89,6 +92,13 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
     googlePage.options(()=>api<Options>('/auth/options')).then(r=>{if(live)setOptions(r)}).catch(()=>{if(live)setError('could not load sign-in options')})
     return ()=>{live=false}
   },[setup])
+  useEffect(()=>{
+    if(!opening)return
+    // Back can bring this page back as it was left. Load it as the signed-in member.
+    const restored=(e:PageTransitionEvent)=>{if(e.persisted)location.reload()}
+    window.addEventListener('pageshow',restored)
+    return ()=>window.removeEventListener('pageshow',restored)
+  },[opening])
   useEffect(()=>{
     if(prev.current!==step)form.current?.querySelector('input')?.focus()
     prev.current=step
@@ -103,20 +113,24 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
     registration.current={}
     credentialRef.current=''
     setGoogleSignup(false);setCode('')
-    setChallenge(null);setStep(next);setError('');setNotice('')
+    setChallenge(null);setStep(next);setError('');setOffer(null);setNotice('')
   }
   async function run(action:()=>Promise<Result>){
     if(checking.current)return
     checking.current=true
-    setBusy(true);setError('');setNotice('')
+    setBusy(true);setError('');setOffer(null);setNotice('')
+    let leaving=false
     try{
       const result=await action()
       if('needs_profile' in result){
         setGoogleSignup(true);setStep('name')
       }else if('user' in result){
         registration.current={}
-        if(!resume)retry.current=result.user
-        await complete(result.user)
+        // Offer "try again" only when finishing really failed. Otherwise the page is
+        // already reloading, and the form must stay busy until it goes.
+        try{await complete(result.user)}
+        catch(e){if(!resume)retry.current=result.user;throw e}
+        leaving=true;setOpening(true)
       }else if('reset' in result){
         setStep('login');setChallenge(null)
         setNotice('password updated. sign in with your new password.')
@@ -127,13 +141,15 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
       }
     }catch(e){
       setError((e as Error).message)
+      const code=(e as {code?:string}).code
+      setOffer(code==='wrong_password'||code==='account_exists'?'password':code==='no_account' && !resume?'signup':null)
       if((e as {status?:number}).status===409 && (e as Error).message.includes('username is taken')){
         setStep('username')
       }
-      if((step==='signup'||challenge?.purpose==='signup') && (e as {status?:number}).status===409 && (e as Error).message.includes('already has')){
+      if(code==='account_exists'){
         setChallenge(null);setStep('login')
       }
-    }finally{setBusy(false);checking.current=false}
+    }finally{if(!leaving){setBusy(false);checking.current=false}}
   }
   function signInWithGoogle(credential:string,details?:Record<string,FormDataEntryValue>){
     if(busy)return
@@ -189,7 +205,7 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
   const back=step==='username'?'name':step==='signup'?'username':null
   const reset=challenge?.purpose==='reset'
   const creating=challenge?.purpose==='signup'
-  const title=step==='name'?'What’s your name?':step==='username'?'Choose a username':step==='login'?'sign in':step==='signup'?'create an account':step==='forgot'?'forgot password?':
+  const title=step==='name'?'What’s your name?':step==='username'?'Choose a username':step==='login'?'sign in':step==='signup'?'create an account':step==='forgot'?'change your password':
     reset?'reset password':'check your email'
   const button=step==='name'?'Continue':step==='username'?(setup?'Finish':googleSignup && !challenge?'Email me a code':'Continue'):step==='login'?'sign in':step!=='verify'?'email me a code':reset?'reset password':creating?'verify and sign up':'verify and continue'
   const unavailable=options && !options.email_ready && (step==='forgot'||step==='signup')
@@ -198,11 +214,12 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
     <div className="accountForm">
       {hint && main && <p className="muted">{hint}</p>}
       {main && !retry.current && <GoogleButton busy={busy} options={options} accept={signInWithGoogle}/>}
-      {main && busy && <p role="status">Checking your account...</p>}
-      {error && <p role="alert">{error}</p>}
-      {step==='forgot' && <p>Enter your account email. We’ll send a six-digit code to reset or add a password.</p>}
+      {opening?<p role="status">You’re signed in. Opening Scarr…</p>:main && busy && <p role="status">Checking your account...</p>}
+      {error && <div className="problem"><p role="alert">{error}</p>
+        {offer && <button type="button" disabled={busy} onClick={()=>go(offer==='password'?'forgot':'name')}>{offer==='password'?'Change password':'Sign up'}</button>}</div>}
+      {step==='forgot' && <p>Enter your account email. We’ll send a six-digit code so you can choose a new password. This also adds one if you signed up with Google.</p>}
 
-      {step==='verify' && <p className="codeInfo">{reset?'If this account exists, a code was sent to ':challenge?.purpose!=='google'?'Enter the six-digit code sent to ':'Enter the six-digit code sent to the email on your Google account'}
+      {step==='verify' && <p className="codeInfo">{challenge?.purpose!=='google'?'Enter the six-digit code sent to ':'Enter the six-digit code sent to the email on your Google account'}
         {challenge?.purpose!=='google' && <strong>{email}</strong>}. The code expires in 10 minutes.</p>}
       {step==='signup' && <p>We’ll email you a six-digit code to confirm this address and finish creating your account.</p>}
       {unavailable && <p role="alert">email delivery needs setup before we can send you a code.</p>}
@@ -226,7 +243,7 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
               <label>confirm password<input type="password" name="confirm_password" minLength={8} maxLength={72} autoComplete="new-password" required readOnly={busy}/></label>
           </>}
         </>}
-        <button type="submit" className="primary" disabled={busy || !!unavailable}>{busy?'please wait…':retry.current?'try again':button}</button>
+        <button type="submit" className="primary" disabled={busy || !!unavailable}>{opening?'opening Scarr…':busy?'please wait…':retry.current?'try again':button}</button>
         {step==='verify' && (reset||creating) && <button type="button" className="switch" disabled={busy || seconds>0}
           onClick={()=>send(reset?'forgot':'signup')}>{seconds?'resend in '+seconds+'s':'send another code'}</button>}
         {step==='verify' && !reset && !creating && <p>Need a new code? {seconds?'Sign in again in '+seconds+'s.':'Sign in again to request one.'}</p>}

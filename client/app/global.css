@@ -39,8 +39,7 @@ article {padding:27px 0 17px;border-bottom:1px solid var(--line);overflow-wrap:a
 .ink2 {color:#715632;background:#efe4cf}
 .ink0 {color:#435968;background:#dfe8ec}
 .ink1 {color:#784d41;background:#f1dfd6}
-time,small,.score,footer,.breakdown,.note {color:var(--quiet);font:12px/1.5 var(--mono)}
-.byline>a:last-child {padding:8px 0;flex-shrink:0}
+time,small,.score,footer,.note {color:var(--quiet);font:12px/1.5 var(--mono)}
 .byline {gap:12px}
 .body {font:19px/1.55 var(--serif);margin:12px 0 9px;white-space:pre-wrap;tab-size:4}
 .body a {display:block;color:inherit}
@@ -50,11 +49,8 @@ time,small,.score,footer,.breakdown,.note {color:var(--quiet);font:12px/1.5 var(
 .actions button:hover,.actions [aria-pressed=true],.actions .score {color:var(--green)}
 .actions [aria-pressed=true] svg {fill:currentColor}
 .actions .score {gap:4px;margin-left:auto}
-.score[aria-expanded=true] svg {transform:rotate(180deg)}
 .note button {margin-left:auto}
 .note small {display:flex;align-items:center;gap:5px}
-.breakdown {margin:6px 0 8px;border-left:2px solid #98ad9e;padding:8px 16px;color:#41483f;background:#f1f3ed;line-height:1.9}
-.breakdown p {margin:6px 0 0;font:14px/1.4 var(--serif)}
 footer {margin:24px 0 60px}
 footer button {font-size:14px}
 .back {margin:20px 0 2px;font-size:14px}

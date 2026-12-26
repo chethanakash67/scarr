@@ -40,7 +40,8 @@ test('public reading, private logs, scoring, likes, pagination and post ownershi
     for(const n of [79,5001])await author('/posts','POST',{...data,body:'a'.repeat(n)},400)
     await author('/posts','POST',{...data,keystroke_log:[[100,'secret']]},400)
     const post=await author('/posts','POST',data,201)
-    assert.equal(post.score,35)
+    assert.equal(post.score,1.25)
+    assert.equal(post.score_breakdown,undefined)
     const path='/posts/'+post.id
     await read(path+'/like','POST',undefined,401)
     for(let i=0;i<2;i++)await reader(path+'/like','POST')
@@ -49,7 +50,7 @@ test('public reading, private logs, scoring, likes, pagination and post ownershi
     assert.equal(visible.liked_by_me,false)
     assert.equal(visible.keystroke_log,undefined)
     assert.equal((await reader(path)).liked_by_me,true)
-    assert.equal((await read('/users/'+name)).user.average_score,35)
+    assert.equal((await read('/users/'+name)).user.average_score,1.25)
     assert.equal((await reader(path+'/like','DELETE')).like_count,0)
 
     const thread=path+'/comments'
