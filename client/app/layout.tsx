@@ -1,0 +1,23 @@
+import './styles.css'
+import {Shell} from './shell'
+import {viewer} from './read'
+import {Unavailable} from './unavailable'
+import {unstable_rethrow} from 'next/navigation'
+import type {Profile} from './model'
+const title='Scarr | Real Stories'
+const description='Every scar has a story. Read and share real experiences in the words of the people who lived them.'
+export const metadata={
+  title,description,applicationName:'Scarr',
+  openGraph:{title,description,siteName:'Scarr',type:'website'},
+  twitter:{card:'summary',title,description}
+}
+export default async function Layout({children}:{children:React.ReactNode}){
+  let initial:Profile|null
+  // Never show a signed-in member as a guest because the API is down.
+  try{initial=await viewer()}
+  catch(e){
+    unstable_rethrow(e)
+    return <html lang="en"><body><Unavailable/></body></html>
+  }
+  return <html lang="en"><body><Shell initial={initial}>{children}</Shell></body></html>
+}

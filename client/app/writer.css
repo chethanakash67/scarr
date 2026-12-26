@@ -1,0 +1,153 @@
+.writerPage{width:min(1060px,calc(100% - 48px));margin:12px auto 70px}
+.writerPage .panel,.writerPage article,.viewTabs{border-radius:12px;box-shadow:0 1px 2px #44240705}
+.writerPage .publicProfile{--inset:30px;margin-bottom:20px}
+.panorama.cover{background:linear-gradient(170deg,var(--light),#fff1c9 80%);background-position:center;background-size:cover}
+.panorama.cover:before,.panorama.cover:after{display:none}
+.panorama>svg{position:absolute;width:100%;height:100%;inset:0;z-index:-1}
+section.publicProfile>.panorama{height:clamp(135px,17vw,205px)}
+.writerPage .identityTop{margin:14px 0 10px}
+.writerPage .identityTop .initial{width:116px;height:116px;margin-top:-76px;font-size:42px;border-width:5px}
+.writerPage .nameLine{display:flex;align-items:baseline;gap:0 12px;flex-wrap:wrap}
+.nameLine span{font-size:14px;color:var(--quiet)}
+.writerPage h1{font-size:30px;font-weight:680;letter-spacing:-1px}
+.writerPage .profileActions button{border-radius:24px;padding:0 17px;min-height:40px;font-size:14px}
+.writerPage .facts{font-size:14px;gap:6px 20px;margin-top:10px}
+.writerPage .facts span{max-width:100%}
+.writerPage .facts svg{margin-bottom:2px}
+.writerPage .numbers{margin-top:20px;padding-top:12px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.writerPage .numbers>*{flex-direction:row;gap:8px;font-size:14px}
+.writerPage .numbers b{font-size:20px}
+.writerGrid{display:grid;grid-template-columns:minmax(245px,30fr) minmax(0,70fr);align-items:start;gap:20px}
+.writerGrid .bio{margin:0;padding:18px 22px;overflow-wrap:anywhere}
+.writerGrid .bio h2{font-size:19px}
+.bio .row button{min-height:32px;width:32px;border-radius:50%;background:var(--paper)}
+.writerGrid .bio p{font-size:15px;line-height:1.65;margin:10px 0 0}
+.writerGrid .bio h3{margin:20px 0 10px;border-top:1px solid var(--line);padding-top:16px;font-size:15px}
+.backgroundInfo>div,.writerLink,.pinned,.privateLabel,.collectionTools,.collectionTools label,.replyLink>span,.introPrompt{display:flex;align-items:center;gap:10px}
+.glyph,.writerLink svg{flex-shrink:0}
+.backgroundInfo>div{margin-top:16px;align-items:start;font-size:14px;line-height:1.45}
+.backgroundInfo .glyph{margin-top:3px;color:var(--quiet)}
+.backgroundInfo small,.writerLink small{font:13px/1.4 system-ui;display:block}
+.topicList{display:flex;flex-wrap:wrap;gap:7px}
+.topicList span{max-width:100%;padding:4px 10px;background:#f8ede3;border-radius:16px;color:var(--strong);font-size:13px}
+.writerLink{font-weight:600;font-size:14px;line-height:1.6;padding:6px 0}
+.writerLink svg:last-child{margin-left:auto}
+.introPrompt{font-size:14px;text-align:left;justify-content:start;min-height:40px}
+#writing{scroll-margin:15px;min-width:0}
+.viewTabs{display:flex;align-items:stretch;justify-content:space-evenly;gap:6px;padding:0 10px;border:1px solid var(--line);background:#fffefa}
+.viewTabs button{font-weight:550;color:var(--quiet);position:relative;min-height:56px;font-size:14px;gap:7px}
+.viewTabs button:hover,.viewTabs button[aria-pressed=true]{color:var(--accent);text-decoration:none}
+.viewTabs button[aria-pressed=true]:after{content:"";position:absolute;bottom:-1px;background:var(--accent);border-radius:4px 4px 0 0;height:3px;inset-inline:0}
+.collectionTools label{margin:0}
+.moreAbout{display:none}
+.collectionTools{margin:14px 0;justify-content:space-between;gap:12px}
+.collectionTools label{position:relative;flex:auto;min-width:0}
+.collectionTools input{margin:0;padding:9px 12px 9px 38px;border:1px solid var(--line);font-size:14px;border-radius:8px;height:42px;min-width:0}
+.collectionTools label svg{color:var(--quiet);position:absolute;left:13px}
+.collectionTools .primary{flex:none;min-height:42px;border-radius:8px}
+.privateLabel{font-size:13px;line-height:1.4;color:var(--quiet);gap:6px;margin:13px 4px}
+.writerGrid article{padding:18px 22px 8px}
+.emptyWriter{text-align:center;padding:35px 14px;overflow-wrap:anywhere}
+.emptyWriter h3{margin:8px 0;font-size:17px}
+.emptyWriter p{margin:0}
+.emptyWriter .glyph{color:var(--accent)}
+.pinned{font-size:12px;color:var(--accent);font-weight:600;margin:0 0 12px;gap:5px}
+.note .pinButton{margin:0 auto 0 0;color:var(--accent)}
+.note{gap:8px}
+.replyLink{display:block;color:var(--ink);padding-bottom:12px}
+.replyLink:hover{text-decoration:none}
+.replyLink blockquote{margin:12px 0;padding:6px 12px;border-left:3px solid var(--line);color:var(--quiet);font-size:14px}
+.replyLink p{white-space:pre-wrap;font-size:16px}
+.replyLink>span{font-size:13px;color:var(--accent)}
+.insightPanel{padding:24px}
+.insightPanel h2,.insightPanel p{margin:4px 0}
+.insightPanel h3{font-size:17px;margin:22px 0 4px}
+.totals{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center;border-block:1px solid var(--line);margin:20px 0;padding:18px 0}
+.totals div{display:grid;color:var(--quiet);font-size:13px}
+.totals b{color:var(--ink);font-size:24px;overflow-wrap:anywhere}
+.activityChart{background:repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px 40px);height:160px;display:flex;gap:4px;align-items:end;margin:28px 0 6px}
+.activityChart div{position:relative;display:flex;align-items:end;height:100%;flex:1}
+.activityChart i{display:block;width:100%;background:var(--line);border-radius:4px 4px 0 0}
+.activityChart .filled{background:var(--accent)}
+.activityChart span{display:none;position:absolute;bottom:100%;font:12px/1.4 system-ui;background:var(--ink);color:white;padding:5px 8px;border-radius:5px;white-space:nowrap;z-index:1}
+.activityChart div:nth-child(n+15) span{right:0}
+.activityChart div:is(:hover,:focus) span{display:block}
+dialog:has(.editWriter){width:min(620px,calc(100vw - 24px))}
+.editWriter h3{border-top:1px solid var(--line);padding-top:16px;margin:18px 0 0}
+.editWriter .panorama{height:118px}
+.editWriter .photoControls{gap:4px 18px}
+.editWriter .photoControls label{display:flex;gap:5px;align-items:center;min-height:40px}
+.editWriter .photoControls button{font-size:13px}
+.fieldPair,.editLink{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.fieldPair label,.editLink label{min-width:0}
+.editLink{grid-template-columns:1fr 1.5fr 30px;align-items:end;gap:8px}
+.editLink button{font-size:24px}
+.editWriter .addLink{justify-content:start}
+.editWriter .saveBar{margin-bottom:-10px;padding:10px 0;box-shadow:0 -6px 10px #fffefa}
+.editWriter .saveBar button{margin:0}
+.editWriter [role=alert]{margin:4px 0 12px}
+@media(max-width:980px){
+  .writerPage{width:calc(100% - 30px)}
+  .writerGrid{gap:12px;grid-template-columns:235px minmax(0,1fr)}
+  .writerGrid .bio{padding:16px}
+  .viewTabs button{font-size:13px}
+  .viewTabs .glyph{display:none}
+  .writerPage .numbers>*{flex-direction:column;gap:1px}
+  .writerPage .publicProfile{--inset:20px}
+  .writerPage .actions{gap:0 12px}
+  .writerPage .actions .bookmark span{display:none}
+}
+@media(max-width:760px){
+  .writerPage{width:min(660px,calc(100% - 24px));margin-top:4px}
+  .writerGrid{display:flex;flex-direction:column;gap:14px}
+  .writerGrid>*{width:100%}
+  .writerPage .publicProfile{margin-bottom:14px}
+  .writerPage .identityTop .initial{width:92px;height:92px;margin-top:-58px;font-size:33px}
+  .writerPage .profileActions button{padding:0 10px;font-size:13px}
+  .writerGrid .bio p{margin-top:5px}
+  .moreAbout{display:flex;font-size:13px;font-weight:600;min-height:36px;margin-top:4px;max-width:100%;overflow-wrap:anywhere}
+  .moreAbout[aria-expanded=true] svg{transform:rotate(180deg)}
+  .compactBio #extraDetails{display:none}
+  .compactBio p{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .backgroundInfo{display:flex;flex-wrap:wrap;gap:0 22px}
+  .writerPage .numbers>*{font-size:12px}
+  .writerGrid article{padding:14px 14px 7px}
+  .writerGrid .bio h3{margin-top:14px;padding-top:12px}
+  .writerPage h1{font-size:25px}
+  .writerPage .facts{font-size:13px;gap:4px 13px}
+  .writerPage .numbers b{font-size:17px}
+  .writerPage .numbers{grid-template-columns:1fr 1fr 1fr 1.35fr}
+  .introPrompt{min-height:36px}
+}
+@media(max-width:540px){
+  .writerPage .publicProfile{--inset:14px}
+  section.publicProfile>.panorama{height:112px}
+  .writerPage .profileActions{width:100%;display:grid;grid-template-columns:1fr 1.16fr .81fr}
+  .writerPage .profileActions>*{min-width:0}
+  .writerPage .profileActions [role=alert]{grid-column:1/-1}
+  .writerPage .profileActions button{width:100%;padding:0 6px;font-size:12px}
+  .writerPage .identityTop{margin:8px 0 12px}
+  .writerPage .identityTop .initial{width:82px;height:82px;margin-top:-48px;border-width:4px}
+  .writerPage .numbers>*{font-size:11px}
+  .writerPage .numbers{padding-top:10px;margin-top:14px}
+  .writerPage .facts{margin:6px 0}
+  .viewTabs{gap:4px;padding:0 6px;justify-content:space-around}
+  .viewTabs button{font-size:12px;min-height:47px}
+  .collectionTools{gap:8px;margin:10px 0}
+  .collectionTools .primary{padding:0 9px;font-size:12px}
+  .collectionTools input{font-size:14px;padding-left:28px}
+  .collectionTools label svg{left:8px}
+  .totals{grid-template-columns:repeat(2,1fr)}
+  .fieldPair{grid-template-columns:1fr}
+  .editWriter .photoControls{gap:0 12px}
+  .editWriter .photoControls label{font-size:13px}
+  .actions .bookmark span{display:none}
+  .activityChart{gap:2px}
+}
+@media(max-width:370px){
+  .viewTabs{flex-wrap:wrap;padding:0 4px}
+  .viewTabs button{font-size:11px}
+  .writerPage .numbers{grid-template-columns:1fr 1fr;gap:6px 0}
+  .collectionTools .primary svg{display:none}
+  .writerPage .profileActions button{padding:0 3px;font-size:11px}
+}

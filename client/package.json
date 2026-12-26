@@ -1,0 +1,7 @@
+{
+  "name":"scarr-web","private":true,"type":"module",
+  "engines":{"node":">=22.14"},
+  "scripts":{"dev":"node server.mjs","build":"next build","start":"node server.mjs --production","check:docs":"node scripts/check-docs.mjs","postinstall":"npm run check:docs","typecheck":"next typegen && tsc --noEmit"},
+  "dependencies":{"next":"^16.2.0","react":"^19.2.0","react-dom":"^19.2.0"},
+  "devDependencies":{"@types/node":"^22.15.0","@types/react":"^19.2.0","@types/react-dom":"^19.2.0","typescript":"^5.9.2"}
+}

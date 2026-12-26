@@ -1,0 +1,197 @@
+'use client'
+import {useEffect,useState,type FormEvent} from 'react'
+import {api,feedLabels,type Profile,type Settings} from './model'
+import {Cover,Glyph} from './profile-art'
+import {Modal} from './shell'
+import {PasswordSettings} from './password-settings'
+import {BlockedPeople,DownloadData,LeaveScarr} from './safety'
+
+async function cropPhoto(file:File,cover:boolean){
+  if(!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size>8*1024*1024)
+    throw Error('Choose a JPG, PNG or WebP image under 8 MB.')
+  const image=await createImageBitmap(file)
+  try{
+    const canvas=document.createElement('canvas')
+    canvas.width=cover?1440:320
+    canvas.height=cover?288:320
+    const ctx=canvas.getContext('2d')!
+    ctx.fillStyle='#fffefa'
+    ctx.fillRect(0,0,canvas.width,canvas.height)
+    const scale=Math.max(canvas.width/image.width,canvas.height/image.height)
+    const w=image.width*scale,h=image.height*scale
+    ctx.drawImage(image,(canvas.width-w)/2,(canvas.height-h)/2,w,h)
+    return canvas.toDataURL('image/jpeg',.84).split(',')[1]
+  }finally{image.close()}
+}
+
+export function EditProfile({person:p,close,focus}:{person:Profile,close:()=>void,focus:'intro'|'about'|'links'}){
+  useEffect(()=>{
+    if(focus==='intro')return
+    const field=document.querySelector<HTMLElement>(focus==='about'?'.editWriter textarea':'.editWriter input[name=website]')
+    field?.focus({preventScroll:true})
+    field?.scrollIntoView({block:'center'})
+  },[focus])
+  const [username,setUsername]=useState(p.username)
+  const [name,setName]=useState(p.display_name||'')
+  const [theme,setTheme]=useState(p.theme)
+  const [cover,setCover]=useState<string|null>()
+  const [links,setLinks]=useState(p.writer.links?.length?p.writer.links:focus==='links'?[{label:'',url:''}]:[])
+  const coverUrl=cover?'data:image/jpeg;base64,'+cover:cover===undefined && p.cover_version?'/api/covers/'+p.id+'/'+p.cover_version:null
+  const [photo,setPhoto]=useState<string|null>()
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const preview=photo?'data:image/jpeg;base64,'+photo:photo===undefined && p.avatar_version?'/api/avatars/'+p.id+'/'+p.avatar_version:null
+  async function select(file:File,banner=false){
+    setBusy(true);setError('')
+    try{const data=await cropPhoto(file,banner);if(banner)setCover(data);else setPhoto(data)}
+    catch{setError('Choose a readable JPG, PNG or WebP image under 8 MB.')}
+    finally{setBusy(false)}
+  }
+  async function submit(e:FormEvent<HTMLFormElement>){
+    e.preventDefault()
+    if(busy)return
+    setBusy(true);setError('')
+    try{
+      const values=Object.fromEntries(new FormData(e.currentTarget))
+      function entries(key:string,max:number){
+        const list=String(values[key]).split(',').map(s=>s.trim()).filter(Boolean)
+        if(list.length>max || list.some(s=>s.length>36))throw Error('Add up to '+max+' '+key+' with up to 36 characters each.')
+        return list
+      }
+      const {pronouns,work,education}=values
+      const writer={pronouns,work,education,topics:entries('topics',6),languages:entries('languages',5),links:links.filter(item=>item.label.trim()||item.url.trim())}
+      const saved=await api<{username:string}>('/me/profile','PATCH',{...values,writer,photo,cover,theme})
+      location.replace('/u/'+saved.username)
+    }catch(e){setBusy(false);setError((e as Error).message)}
+  }
+  return <Modal title="Edit profile" close={close}>
+    <form className="editProfile editWriter" onSubmit={submit}>
+      <Cover theme={theme} url={coverUrl}>
+        <span className="portrait" style={preview?{backgroundImage:'url('+preview+')'}:{}}>{!preview && Array.from(name||username||'S')[0].toUpperCase()}</span>
+      </Cover>
+      <div className="photoControls">
+        <label><Glyph name="camera"/>Change photo<input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy}
+          onChange={e=>{const file=e.target.files?.[0];if(file)void select(file);e.target.value=''}}/></label>
+        {preview && <button type="button" disabled={busy} onClick={()=>setPhoto(null)}>Remove photo</button>}
+        <label><Glyph name="camera"/>Change cover<input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy}
+          onChange={e=>{const file=e.target.files?.[0];if(file)void select(file,true);e.target.value=''}}/></label>
+        {coverUrl && <button type="button" disabled={busy} onClick={()=>setCover(null)}>Remove cover</button>}
+      </div>
+      {!coverUrl && <fieldset><legend>Cover colour</legend>
+        {['clay','forest','ocean','plum'].map(color=><button aria-label={color} title={color} key={color}
+          aria-pressed={theme===color} type="button" className={'swatch '+color} onClick={()=>setTheme(color)}/>)}
+      </fieldset>}
+      <h3>Introduction</h3>
+      <div className="fieldPair">
+      <label>Name<input required maxLength={60} name="display_name" autoComplete="name" value={name}
+        onChange={e=>setName(e.target.value)}/><small>Spaces are welcome. Others can use the same name.</small></label>
+      <label>Username<input required name="username" value={username} autoComplete="username" onChange={e=>setUsername(e.target.value.toLowerCase())}
+        pattern="[a-zA-Z0-9_]{3,24}" maxLength={24}/><small>3–24 letters, numbers or underscores. Your profile link will change with your username.</small></label>
+      </div>
+      <label>Headline<input maxLength={100} name="headline" defaultValue={p.headline} placeholder="A line about you or your writing"/></label>
+      <label>About<textarea name="about" maxLength={600} defaultValue={p.about} rows={4} placeholder="What would you like readers to know?"/></label>
+      <div className="fieldPair">
+      <label>Pronouns<input name="pronouns" maxLength={32} defaultValue={p.writer.pronouns}/></label>
+      <label>Location<input name="location" maxLength={80} defaultValue={p.location}/></label>
+      </div>
+      <h3>Background & interests</h3>
+      <div className="fieldPair">
+        <label>Work<input name="work" maxLength={100} defaultValue={p.writer.work}/></label>
+        <label>Education<input name="education" maxLength={100} defaultValue={p.writer.education}/></label>
+      </div>
+      <label>Topics you write about<input name="topics" defaultValue={p.writer.topics?.join(', ')}/>
+        <small>Up to six topics, separated by commas.</small></label>
+      <label>Languages<input name="languages" defaultValue={p.writer.languages?.join(', ')}/>
+        <small>Up to five languages, separated by commas.</small></label>
+      <h3>Links</h3>
+      <label>Website<input name="website" maxLength={300} type="url" placeholder="https://" defaultValue={p.website}/></label>
+      {links.map((link,i)=><div className="editLink" key={i}>
+        <label>Link title<input required={!!link.url} maxLength={40} value={link.label}
+          onChange={e=>setLinks(links.map((item,n)=>n===i?{...item,label:e.target.value}:item))}/></label>
+        <label>Address<input type="url" required={!!link.label} maxLength={300} placeholder="https://" value={link.url}
+          onChange={e=>setLinks(links.map((item,n)=>n===i?{...item,url:e.target.value}:item))}/></label>
+        <button type="button" aria-label={'Remove link '+(i+1)} onClick={()=>setLinks(links.filter((_,n)=>n!==i))}>×</button>
+      </div>)}
+      {links.length<4 && <button className="addLink" type="button" onClick={()=>setLinks([...links,{label:'',url:''}])}>+ Add a link</button>}
+      <div className="saveBar">
+        {error && <p role="alert">{error}</p>}
+        <button className="primary" disabled={busy}>{busy?'Please wait…':'Save profile'}</button>
+      </div>
+    </form>
+  </Modal>
+}
+
+export function ProfileSettings({close}:{close:()=>void}){
+  const [data,setData]=useState<Settings|null>(null)
+  const [view,setView]=useState<'main'|'password'|'blocked'|'leave'>('main')
+  const passwordOpen=view==='password'
+  const setPasswordOpen=(open:boolean)=>setView(open?'password':'main')
+  const [message,setMessage]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const [dob,setDob]=useState('')
+  useEffect(()=>{
+    api<Settings>('/me/settings').then(s=>{setDob(s.dob??'');setData(s)}).catch(e=>setError(e.message))
+  },[])
+  async function save(e:FormEvent<HTMLFormElement>){
+    e.preventDefault()
+    const form=new FormData(e.currentTarget)
+    setBusy(true);setError('')
+    try{
+      await api('/me/settings','PATCH',{dob:dob||null,show_birthday:!!dob && form.has('show_birthday'),show_replies:form.has('show_replies'),home_feed:form.get('home_feed'),
+        notify_likes:form.has('notify_likes'),notify_comments:form.has('notify_comments'),notify_follows:form.has('notify_follows')})
+      location.reload()
+    }catch(e){setError((e as Error).message);setBusy(false)}
+  }
+  async function logout(){
+    if(!confirm('Sign out on all devices, including this one?'))return
+    setBusy(true)
+    try{await api('/auth/logout-all','POST');location.replace('/')}
+    catch(e){setError((e as Error).message);setBusy(false)}
+  }
+  const passwordAction=data?.password_set?'Change password':'Create password'
+  return <Modal title={{main:'Settings & privacy',password:passwordAction,blocked:'Blocked accounts',leave:'Delete my account'}[view]} close={close}>
+    {data && passwordOpen && <PasswordSettings account={data} onBack={()=>setPasswordOpen(false)} onSaved={()=>{
+      setData({...data,password_set:true})
+      setMessage(data.password_set?'Password changed.':'Password created. You can now sign in with email or Google.')
+      setPasswordOpen(false)
+    }}/>}
+    {view==='blocked' && <BlockedPeople onBack={()=>setView('main')}/>}
+    {data && view==='leave' && <LeaveScarr account={data} onBack={()=>setView('main')}/>}
+    {!data && !error && <p role="status">Loading settings…</p>}
+    {data && <form hidden={view!=='main'} className="editProfile" onSubmit={save}>
+      <h3>Account</h3><p>{data.email}</p>
+      <small>Sign-in methods · {[data.password_set?'Password':'',data.google_connected?'Google':''].filter(Boolean).join(' and ')}</small>
+      <button className="passwordAction" disabled={busy} type="button" onClick={()=>{
+        setError('');setMessage('');setPasswordOpen(true)
+      }}><Glyph name="lock"/>{passwordAction}</button>
+      {message && <p role="status" className="passwordSuccess">{message}</p>}
+      <label>Default home feed<select name="home_feed" defaultValue={data.home_feed}>
+        {Object.entries(feedLabels).map(([v,label])=><option key={v} value={v}>{label}</option>)}
+      </select></label>
+      <small>For you gives priority to people you follow and writers who receive appreciations.</small>
+      <h3>Notifications</h3>
+      <label className="check"><input type="checkbox" name="notify_likes" defaultChecked={data.notify_likes!==false}/>Likes on my posts</label>
+      <label className="check"><input type="checkbox" name="notify_comments" defaultChecked={data.notify_comments!==false}/>Comments on my posts</label>
+      <label className="check"><input type="checkbox" name="notify_follows" defaultChecked={data.notify_follows!==false}/>New followers</label>
+      <small>These appear under the bell. Scarr doesn’t email you about them.</small>
+      <h3>Profile visibility</h3>
+      <label className="check"><input type="checkbox" name="show_replies" defaultChecked={data.show_replies}/>Show my Replies tab to visitors</label>
+      <small>Your comments remain visible on the posts where you wrote them. Saved posts and insights are always private.</small>
+      <label>Date of birth (optional)<input type="date" min="1900-01-01" max={new Date().toISOString().slice(0,10)}
+        value={dob} onChange={e=>setDob(e.target.value)}/></label>
+      <label className="check"><input type="checkbox" name="show_birthday" disabled={!dob} defaultChecked={data.show_birthday}/>Show my birthday on my profile</label>
+      <small>Private by default. Only the month and day are shared if you turn this on. Your birth year stays private.</small>
+      <p className="muted">Your posts, profile and follow lists are public. Only the number of appreciations you receive is shown.</p>
+      <button disabled={busy} className="primary">Save settings</button>
+      <button type="button" disabled={busy} onClick={logout}>Sign out of all devices</button>
+      <h3>Safety & your data</h3>
+      <div className="settingsLinks">
+        <button type="button" disabled={busy} onClick={()=>{setError('');setMessage('');setView('blocked')}}>Blocked accounts</button>
+        <DownloadData/>
+        <button type="button" className="leave" disabled={busy} onClick={()=>{setError('');setMessage('');setView('leave')}}>Delete my account</button>
+      </div>
+    </form>}
+    {error && <p role="alert">{error}</p>}
+  </Modal>
+}

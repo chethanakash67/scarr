@@ -1,0 +1,134 @@
+/* Profile covers use the same line pattern at every size. */
+.clay{--shade:#87381f;--light:#de875b}
+.forest{--shade:#234e43;--light:#88a87e}
+.ocean{--shade:#22405c;--light:#71a7bb}
+.plum{--shade:#533650;--light:#c18d9c}
+.cover{
+  height:128px;position:relative;isolation:isolate;overflow:hidden;
+  background:linear-gradient(115deg,var(--shade),var(--light));
+}
+.cover:before,.cover:after{
+  content:"";position:absolute;z-index:-1;inset:-100% -25%;
+  background:repeating-radial-gradient(ellipse at 70% 100%,transparent 0 9px,#fff8eb38 10px,transparent 11px 16px);
+  transform:rotate(-12deg)
+}
+.cover:after{transform:rotate(24deg);opacity:.58;left:-85%}
+.initial.initial,.account .initial.initial,.mine .initial.initial,.portrait{
+  background-size:cover;background-position:center;border-radius:50%
+}
+.publicProfile{--inset:24px;overflow:hidden;overflow-wrap:anywhere}
+section.identity.publicProfile{padding:0 var(--inset) 14px}
+section.publicProfile>.cover{margin-inline:calc(-1 * var(--inset))}
+.identityTop,.profileActions,.shortcuts,.facts,.facts a,.shortcuts a,.photoControls{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap
+}
+.identityTop{justify-content:space-between;margin:12px 0 14px}
+.identityTop .initial,.portrait{
+  width:96px;height:96px;border:4px solid #fffefa;position:relative;margin-top:-56px;font-size:36px;
+  box-shadow:0 1px 5px #38200b18
+}
+.profileActions button{
+  font-size:13px;font-weight:600;padding:0 13px;min-height:38px;
+  border:1px solid var(--line);border-radius:6px
+}
+.profileActions .primary,.profileActions .follow[aria-pressed=false]{background:var(--accent);color:white;border-color:transparent}
+.profileActions .followControl{margin:0}
+.profileActions .appreciate[aria-pressed=true]{background:#fff1d3;border-color:#e2bc77;color:#804410}
+.profileActions button:hover{box-shadow:0 1px 5px #47241022;text-decoration:none}
+.publicProfile h1{font:700 28px/1.2 system-ui;letter-spacing:-.8px;margin:0 0 3px}
+.handle,.facts{color:var(--quiet);font-size:14px}
+.publicProfile .headline{font-size:16px;color:var(--ink);margin:9px 0}
+.facts{margin-top:12px;font-size:13px;gap:6px 16px}
+.facts a{display:inline;max-width:100%}
+.facts svg{vertical-align:middle;margin-right:5px}
+.bio{border-top:1px solid var(--line);padding-top:15px;margin-top:18px}
+.bio h2{font-size:15px;margin:0}
+.bio p{white-space:pre-wrap;margin:6px 0 16px;font-size:15px;color:var(--ink);line-height:1.6}
+.publicProfile .numbers{grid-template-columns:1fr 1fr 1fr 1.35fr}
+.numbers span{display:flex;align-items:center;justify-content:center;flex-direction:column;color:var(--quiet);font-size:13px;border-left:1px solid var(--line)}
+.publicProfile .numbers b{font-size:19px}
+.postsHeading{margin:18px 0 14px}
+.postsTitle{font-size:18px;margin:0}
+@media(min-width:1100px){
+  .columns.ownProfile{width:min(972px,calc(100% - 48px));grid-template-columns:minmax(0,690px) minmax(240px,1fr)}
+}
+@media(min-width:992px) and (max-width:1099px){
+  .columns.ownProfile{display:block;max-width:690px}
+}
+.postsTitle small{padding-left:4px}
+.publicProfile .moderation{margin-top:14px}
+.mine .cover{height:60px}
+.mine .personHeader{padding-top:0;gap:7px}
+.mine .personHeader .initial{margin-top:-30px;position:relative;border:3px solid #fffefa;width:68px;height:68px}
+.mine .personHeader p{margin:0;padding:0 5px;font-size:13px}
+.mine .numbers{grid-template-columns:1fr 1fr;row-gap:8px;padding:12px 5px}
+.mine .numbers>*{min-height:42px;font-size:12px}
+.mine .numbers>*:nth-child(odd){border:0}
+.shortcuts{border-top:1px solid var(--line);justify-content:space-evenly;font-size:13px;padding:4px 0}
+.shortcuts a{min-height:40px}
+.author small,.suggestion small,.person small{display:block;font:12px/1.4 system-ui;color:var(--quiet)}
+.author>span:last-child,.suggestion a>span:last-child{min-width:0}
+.suggestion small{overflow:hidden;text-overflow:ellipsis}
+.byline{flex-wrap:wrap}
+.byline .author{flex:1;min-width:min(140px,100%)}
+.toolbar .tabs{gap:18px;font-size:14px}
+dialog:has(.editProfile){width:min(484px,calc(100vw - 24px));overflow-wrap:anywhere}
+.editProfile{font-size:14px}
+.editProfile .cover{height:98px;display:grid;place-items:center;border-radius:6px}
+.portrait{margin:0;display:grid;place-items:center;background-color:var(--faint);color:var(--strong);font-size:25px;width:74px;height:74px}
+.editProfile label,.editProfile small,.accountForm label small{display:block}
+.editProfile label,.editProfile fieldset{margin:14px 0 0;font-weight:600}
+.editProfile small,.accountForm label small{font:12px/1.45 system-ui;margin:5px 0}
+.editProfile textarea,.editProfile select,.editProfile input{font:400 16px/1.45 system-ui;width:100%;padding:9px 11px;margin-top:5px}
+.editProfile textarea{min-height:96px}
+.editProfile select{display:block;max-width:100%}
+.editProfile input,.editProfile textarea{scroll-margin-block:110px}
+.editProfile p{overflow-wrap:anywhere}
+.editProfile .check{cursor:pointer}
+.editProfile fieldset{padding:0;border:0}
+.editProfile legend{margin-bottom:8px;padding:0}
+.editProfile .swatch{width:28px;height:28px;min-height:0;background:var(--shade);border-radius:50%;margin:2px 14px 0 3px}
+.swatch[aria-pressed=true]{outline:2px solid var(--shade);outline-offset:2px}
+.editProfile .photoControls{min-height:44px;justify-content:center;gap:20px;border-bottom:1px solid var(--line)}
+.photoControls label,.photoControls button{margin:0;width:auto;position:relative;cursor:pointer;color:var(--accent)}
+.photoControls input{position:absolute;inset:0;opacity:0;cursor:pointer;margin:0;padding:0}
+.photoControls label:focus-within{outline:2px solid var(--accent)}
+.editProfile .check{display:flex;align-items:center;gap:10px}
+.editProfile .check input{width:17px;height:17px;margin:0;accent-color:var(--accent)}
+.editProfile h3,.editProfile p{margin:8px 0 0}
+.editProfile .primary{margin:16px 0 4px}
+.passwordAction{border:1px solid var(--line);border-radius:6px;margin:9px 0;font-weight:600}
+.editProfile .passwordSuccess{color:#255837;background:#eaf2e4;padding:10px;border-radius:6px}
+.passwordForm .sessionHint{display:flex;align-items:center;gap:7px;margin-top:14px}
+.passwordForm input[name=code]{font:600 22px var(--mono);letter-spacing:.35em}
+.passwordForm strong{overflow-wrap:anywhere}
+.passwordForm [role=alert]{margin-top:12px}
+.saveBar{position:sticky;bottom:0;background:#fffefa;padding-bottom:8px}
+@media(max-width:991px){
+  .mine .personHeader{flex-direction:column;text-align:center}
+  .mine .numbers{grid-template-columns:repeat(3,1fr) 1.35fr}
+  .mine .numbers>*:nth-child(3){border-left:1px solid var(--line)}
+}
+@media(max-width:600px){
+  .toolbar.row{flex-wrap:wrap;gap:8px;padding:0 12px 12px}
+  .toolbar .tabs{width:100%;gap:5px;justify-content:space-between;font-size:13px;min-height:44px}
+  .toolbar .primary{width:100%}
+  .publicProfile{--inset:15px}
+  section.publicProfile>.cover{height:92px}
+  .identityTop .initial{width:78px;height:78px;margin-top:-46px;font-size:28px}
+  .profileActions{gap:6px}
+  .profileActions button{padding-inline:9px;font-size:12px;min-height:40px}
+  .publicProfile h1{font-size:24px}
+  .publicProfile .numbers>*,.mine .numbers>*{font-size:11px}
+  .publicProfile .numbers b{font-size:16px}
+}
+@media(max-width:465px){
+  .profileActions{width:100%}
+  .profileActions>*{flex:1}
+  .profileActions button{white-space:nowrap;padding-inline:6px;gap:4px;width:100%}
+}
+@media(max-width:365px){
+  .profileActions button svg{display:none}
+  .publicProfile .numbers,.mine .numbers{grid-template-columns:repeat(2,1fr);gap:8px 0}
+  .identity .numbers>*:nth-child(3){border:0}
+}

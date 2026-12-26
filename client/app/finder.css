@@ -1,0 +1,37 @@
+/* Feed search, experience tags, reporting and blocking */
+.finder{display:flex;align-items:center;gap:10px;margin:0 0 14px}
+.finder label{flex:1 1 0;min-width:0;margin:0;position:relative;display:block}
+.finder label .glyph{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--quiet);pointer-events:none}
+.finder input,.finder select{width:100%;margin:0;min-height:42px;border-radius:6px;font:400 16px/1.3 system-ui;padding:8px 10px;background:#fffefa}
+.finder input{padding-left:36px}
+.finder select{flex:0 0 170px;width:170px;max-width:170px;text-overflow:ellipsis}
+.finder button{flex:none;width:auto;margin:0;padding:0 4px;font-weight:600;min-height:42px}
+.found{display:flex;align-items:center;gap:12px;color:var(--quiet);font-size:14px;margin:0 2px 12px;overflow-wrap:anywhere}
+.found button{font-weight:600;flex-shrink:0}
+.tag{display:inline-block;margin:2px 0 12px;padding:3px 11px;border-radius:14px;background:#f8ede3;color:var(--strong);font:600 12.5px/1.5 system-ui}
+.kind{display:flex;align-items:center;gap:10px;font-size:14px;margin:12px 0;color:var(--quiet)}
+.kind select{max-width:200px;min-height:38px;padding:6px 8px;font-size:16px}
+.report,.memberSafety>button{color:var(--quiet);font-size:13px}
+.memberSafety{display:flex;gap:18px;margin-top:8px}
+.blockedRow{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0}
+.blockedRow a{display:flex;align-items:center;gap:10px;min-width:0;color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.blockedRow small{display:block;font:12px/1.45 system-ui}
+.blockedRow button{font-weight:600}
+.settingsLinks{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+.settingsLinks button{width:auto;margin:0;justify-content:flex-start;min-height:40px;font-weight:600}
+.leave{color:#922b19}
+.primary.danger{background:#922b19}
+.adminTabs{display:flex;gap:22px;margin:4px 0 14px}
+.adminTabs button{font-weight:600;color:var(--quiet);min-height:38px;border-bottom:2px solid transparent}
+.adminTabs [aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+.reportRow{border-top:1px solid var(--line);padding:12px 0}
+.reportRow blockquote{margin:8px 0;padding-left:10px;border-left:3px solid var(--line);color:var(--quiet);white-space:pre-wrap;overflow-wrap:anywhere}
+.reportRow small{display:block;font:12px/1.5 system-ui}
+.reportRow div{display:flex;align-items:center;gap:18px;font-weight:600}
+/* Dialogs opened inside a post must not take on its small print. */
+dialog{font-family:system-ui;font-size:16px;color:var(--ink)}
+@media(max-width:480px){
+  .finder{flex-wrap:wrap;gap:8px}
+  .finder label{flex-basis:100%}
+  .finder select{flex:1 1 0;width:auto;max-width:none}
+}

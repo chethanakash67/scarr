@@ -1,0 +1,30 @@
+# Private: passwords, keys, the local database and backups
+.env
+.env.*
+!.env.example
+.longhand/
+*.pem
+*.key
+*.dump
+*.bak
+
+# Rebuilt by npm
+node_modules/
+.next/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# Logs and test output
+*.log
+test-results/
+playwright-report/
+blob-report/
+coverage/
+
+# Editor and system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,25 @@
+.bell{position:relative;display:flex;align-items:center;justify-content:center;min-width:32px;min-height:40px;color:var(--quiet)}
+.bell svg{width:20px;height:20px}
+.bell[aria-current]{color:var(--accent)}
+.bell b{position:absolute;top:2px;right:-3px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--accent);color:#fff;font:700 11px/17px system-ui;text-align:center}
+.notices h1{font:650 20px/1.3 system-ui;margin:0 0 12px}
+.notice{display:flex;gap:12px;padding:13px 10px;border-top:1px solid var(--line);color:var(--ink);overflow-wrap:anywhere}
+.notice:hover{text-decoration:none;background:#fbf6ee}
+.notice.unread{background:#fdf3e9}
+.notice .initial{flex-shrink:0}
+.notice>span:last-child{min-width:0;flex:1}
+.notice .said,.notice q,.notice small,.notice time{display:block}
+.notice .said{font-size:15px}
+.notice em{margin-left:8px;padding:2px 7px;border-radius:9px;background:var(--accent);color:#fff;font:600 11px/1.3 system-ui}
+.notice q{margin-top:4px;font-size:14.5px}
+.notice small{margin-top:4px;color:var(--quiet);font:13px/1.45 system-ui;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.notice time{margin-top:5px;font-size:12px}
+.account{position:relative;overflow:visible}
+.going{position:absolute;inset:-4px;border:2px solid var(--accent);border-top-color:transparent;border-radius:50%;opacity:0;pointer-events:none}
+.bell .going{inset:calc(50% - 17px) calc(50% - 17px)}
+/* A short wait first, so quick pages never flash. */
+.going[data-loading]{animation:going .8s linear .12s infinite,appear .1s .12s forwards}
+@keyframes going{to{transform:rotate(1turn)}}
+@keyframes appear{to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.going[data-loading]{border-top-color:var(--accent);animation:appear .1s .12s forwards}}
+@media(max-width:360px){.bell{min-width:26px}}
