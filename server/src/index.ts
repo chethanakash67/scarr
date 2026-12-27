@@ -15,7 +15,7 @@ import {db,fold,hasBlocked,unblocked} from './db.js'
 import {isIP} from 'node:net'
 import {openReports,removeAccount,safety} from './safety.js'
 import {notifications} from './notifications.js'
-import {tagKeys,tagsMatching} from './tags.js'
+import {inOrder,tagKeys,tagsFit,tagsMatching} from './tags.js'
 import {scorePost} from './score.js'
 import {added} from './edits.js'
 import {comments} from './comments.js'
@@ -50,7 +50,7 @@ const written={
   body:z.string().trim().refine(s=>s.isWellFormed() && !s.includes('\0') && [...s].length>=80 && [...s].length<=5000,
     'write between 80 and 5000 characters'),
   keystroke_log:z.array(z.tuple([z.number().int().nonnegative(),z.enum(['c','s','b','d','n','p','f','g'])])).max(20000),
-  tags:z.array(z.enum(tagKeys,'choose tags from the list')).max(3,'choose up to three tags').default([])
+  tags:z.array(z.enum(tagKeys,'choose tags from the list')).max(3,'choose one topic and one detail').refine(tagsFit,'choose one topic and one detail that goes with it. if you can’t, reload the page.').transform(inOrder).default([])
 }
 const typedKeys=(log:readonly (readonly [number,string])[])=>log.filter(([,t])=>t==='c'||t==='s'||t==='n').length
 const bodySchema=z.object({

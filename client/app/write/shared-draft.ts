@@ -122,9 +122,10 @@ export class SharedDraft{
       const mine=tagged[t]
       if(!mine || at>mine[1] || (at===mine[1] && !on))tagged[t]=[on,at]
     }
-    const on=Object.keys(tagged).filter(t=>tagged[t][0]).sort((x,y)=>tagged[x][1]-tagged[y][1] || (x<y?-1:1))
+    // Only so many fit. The newest choice stays, in every tab.
+    const on=Object.keys(tagged).filter(t=>tagged[t][0]).sort((x,y)=>tagged[y][1]-tagged[x][1] || (x<y?-1:1))
     const tags=this.clean(on),dropped=on.filter(t=>!tags.includes(t))
-    for(const t of dropped)tagged[t]=[0,tagged[t][1]]
+    for(const t of dropped)tagged[t]=[0,tagged[t][1]+1]
     return {tagged,tags,dropped}
   }
   /** Brings a stored draft and this tab's together. `behind` means storage misses something. */
@@ -260,7 +261,9 @@ export class SharedDraft{
     this.touch()
     this.draft.at=v.at??0
   }
-  private become(v:Version,d:Draft):Draft{
+  private become(old:Version,d:Draft):Draft{
+    // It may have been set aside when other mixes of tags were allowed.
+    const v={...old,tags:this.clean(old.tags)}
     const now=this.now(),tagged:Tagged={...d.tagged}
     for(const t of new Set([...d.tags??[],...v.tags]))tagged[t]=[v.tags.includes(t)?1:0,Math.max(now,(tagged[t]?.[1]??0)+1)]
     return {...this.blank(),...v,last:now,clock:d.clock,tagged,others:d.others}

@@ -1,11 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {SharedDraft} from '../client/app/write/shared-draft.ts'
+import {cleanTags as clean,topics} from '../client/app/tags.ts'
 import {edit} from '../client/app/write/typing.ts'
 import {hear,listenFrom,settle,write} from '../client/app/write/voice.ts'
 
-const known=['food','travel','career','family','health','money']
-const clean=v=>[...new Set((Array.isArray(v)?v:[v]).filter(t=>known.includes(t)))].slice(0,3)
 
 // A browser in miniature. Each tab sees its own writes at once and other tabs' writes only when
 // the message arrives, in order. That is how localStorage behaves across processes.
@@ -136,16 +135,26 @@ test('publishing one version never moves aside the words being typed in another 
   assert.equal(body(t),main+' Typing')
   assert.deepEqual(texts(b.stored()),[main+' Typing',aside])
 })
+test('a version set aside with an older mix of tags opens with tags that fit',()=>{
+  const b=browser(),a=b.open()
+  a.type('Main.');a.save()
+  const old=tags=>({did:'old'+tags,body:'Older words '+tags,tags,keystroke_log:[[90,'c']],used_voice:false,at:1})
+  a.shared.draft.others=[old(['interviews','travel']),old(['funny'])];a.shared.mark();a.save()
+  const t=b.open();t.shared.choose(0)
+  assert.deepEqual(t.shared.draft.tags,['travel'])
+  t.save();b.settle()
+  while(b.stored()){const p=publish(t,new Map());p.finish();b.settle();assert.deepEqual(clean(t.shared.draft.tags),t.shared.draft.tags)}
+})
 test('tag changes from several tabs are combined one by one',()=>{
   const b=browser(),a=b.open()
   a.type('text');a.tags(['food']);a.save();const t=b.open(),u=b.open()
-  a.tags(['food','travel']);t.tags([]);u.type(' more')
-  a.save();t.save();u.save();b.settle()
-  for(const x of [a,t,u])assert.deepEqual([body(x),x.shared.draft.tags,x.shared.draft.others??[]],['text more',['travel'],[]])
-  // A fourth tag does not fit. The writer is told which one was left out.
-  a.tags(['travel','career','family']);t.tags(['travel','health']);a.save();t.save();b.settle()
-  assert.deepEqual(a.shared.draft.tags,['travel','career','family']);assert.deepEqual(t.shared.draft.tags,a.shared.draft.tags)
-  assert.ok([...a.news,...t.news].some(n=>n.dropped?.includes('health')))
+  a.tags(['food','cooking']);u.type(' more')
+  a.save();u.save();b.settle()
+  for(const x of [a,t,u])assert.deepEqual([body(x),x.shared.draft.tags,x.shared.draft.others??[]],['text more',['food','cooking'],[]])
+  // Two topics do not fit. The newest choice stays, and the writer is told which one was left out.
+  a.tags(['travel','culture']);t.tags(['health','habits']);a.save();t.save();b.settle()
+  for(const x of [a,t,u])assert.deepEqual(x.shared.draft.tags,['health','habits'])
+  assert.ok([...a.news,...t.news].some(n=>n.dropped?.includes('travel')))
   // Changing only tags while another tab publishes keeps the draft.
   const p=publish(a,new Map());t.tags(['money']);p.finish();b.settle()
   assert.deepEqual(b.stored().tags,['money'])
@@ -221,9 +230,10 @@ test('no word is lost and nothing is posted twice in '+runs+' random runs',()=>{
     for(let i=0;i<steps;i++){
       b.wait(random(120))
       const at=random(tabs.length),t=tabs[at],busy=t.sending
-      switch(random(9)){
+      switch(random(10)){
         case 0:case 1:case 2:if(!busy){const w='<'+run+'.'+n+++'>';t.type(w);words.set(w,at)}break
         case 3:if(!busy)t.save();break
+        case 9:if(!busy){const topic=Object.keys(topics)[random(4)],detail=topics[topic][random(3)-1];t.tags(random(5)?clean([topic,detail]):[])}break
         case 4:case 5:t.hear();break
         case 6:if(!busy && body(t).length){const p=publish(t,server,{answer:random(4)>0});if(random(5))p.arrive();else p.failed=true;flying.push([t,p])}break
         case 7:if(flying.length){const [f,p]=flying.splice(random(flying.length),1)[0];if(p.failed)f.sending=false;else p.finish()}break
@@ -236,7 +246,9 @@ test('no word is lost and nothing is posted twice in '+runs+' random runs',()=>{
     const saved=texts(b.stored()),published=[...server.values()].map(p=>p.body)
     for(const w of words.keys())assert.ok([...saved,...published].some(x=>x.includes(w)),'run '+run+' lost '+w)
     for(const t of tabs)assert.deepEqual(texts(t.shared.draft).filter(Boolean),saved.filter(Boolean),'run '+run+' tabs differ')
-    assert.equal(new Set(published).size,published.length,'run '+run+' posted twice')
+    for(const t of tabs)assert.deepEqual(t.shared.draft.tags??[],b.stored()?.tags??[],'run '+run+' tags differ')
+    assert.deepEqual(clean(b.stored()?.tags),b.stored()?.tags??[],'run '+run+' tags do not fit')
+    assert.equal(new Set([...server.values()].map(p=>p.body+p.tags)).size,published.length,'run '+run+' posted twice')
     rounds=Math.max(rounds,b.rounds);posts+=published.length;kept+=saved.filter(Boolean).length?1:0;conflicts+=saved.length>1?1:0
   }
   // Tabs agree after a few messages instead of writing over each other forever.

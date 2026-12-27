@@ -13,14 +13,14 @@ test('writers correct a post for 30 minutes, with typed changes only',()=>setup(
   for(const who of [guest,bob.as,boss.as])assert.equal((await who(path)).editable_until,null)
   // Two small corrections far apart need only the keys they took.
   const second=first.replace('burned','spilled').replace('six','seven')
-  const change={body:second,keystroke_log:[[400,'b'],...typed(11)],tags:['food','business']}
+  const change={body:second,keystroke_log:[[400,'b'],...typed(11)],tags:['funny','food']}
   await guest(path,'PATCH',change,401)
   await bob.as(path,'PATCH',change,404)
   await boss.as(path,'PATCH',change,404)
   const before=await stored()
   const result=await ann.as(path,'PATCH',change)
   assert.deepEqual(Object.keys(result).sort(),['body','id','made','revision','score','tags'])
-  assert.deepEqual([result.body,result.tags,result.made],[second,['food','business'],'typed'])
+  assert.deepEqual([result.body,result.tags,result.made],[second,['food','funny'],'typed'])
   const after=await stored()
   assert.equal(after.char_count,second.length)
   assert.equal(after.keystroke_log.length,before.keystroke_log.length+12)

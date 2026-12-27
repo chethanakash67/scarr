@@ -1,34 +1,36 @@
 'use client'
 import {useId,useRef,useState} from 'react'
-import {maxTags,tagGroups,tagNames} from './tags'
+import {cleanTags,tagNames,topics} from './tags'
 
-/** Round tags for a post. Hovering over a chosen one shows a cross, and choosing it removes it. */
+/** A topic, then one detail that goes with it. Hovering over a chosen tag shows a cross that removes it. */
 export function TagPicker({value,onChange,disabled}:{value:string[],onChange:(tags:string[])=>void,disabled?:boolean}){
   const [open,setOpen]=useState(false)
   const root=useRef<HTMLFieldSetElement>(null)
   const list=useId()
-  const full=value.length>=maxTags
+  const [topic,detail]=value
   // The control just used may be gone, so keyboard users continue from the nearest one.
   const focus=(selector:string)=>requestAnimationFrame(()=>[...root.current?.querySelectorAll<HTMLElement>(selector)??[]].at(-1)?.focus())
-  function toggle(tag:string){
-    if(value.includes(tag)){onChange(value.filter(t=>t!==tag));return}
-    if(full)return
-    const next=[...value,tag]
-    onChange(next)
-    if(next.length===maxTags){setOpen(false);focus('.chosenTag')}
+  // A detail goes with its topic, so it stays only if the new topic offers it too.
+  const pickTopic=(tag:string)=>onChange(tag===topic?[]:cleanTags([tag,detail]))
+  function pickDetail(tag:string){
+    if(tag===detail){onChange([topic]);return}
+    onChange([topic,tag]);setOpen(false);focus('.chosenTag')
   }
   return <fieldset className="tagPicker" ref={root} disabled={disabled}>
-    <legend>Tags <small>optional, up to {maxTags}</small></legend>
+    <legend>Tags <small>optional, one topic and one detail</small></legend>
     <div className="tagRow">
-      {value.map(tag=><button key={tag} type="button" className="chosenTag" aria-label={'Remove '+tagNames[tag]+' tag'} onClick={()=>{toggle(tag);focus('.addTag')}}>
+      {value.map(tag=><button key={tag} type="button" className="chosenTag" aria-label={'Remove '+tagNames[tag]+' tag'} onClick={()=>{onChange(tag===topic?[]:[topic]);focus('.addTag')}}>
         <span>{tagNames[tag]}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button>)}
-      {!full && <button type="button" className="addTag" aria-expanded={open} aria-controls={list} onClick={()=>setOpen(!open)}>{open?'Done':'+ Add tag'}</button>}
-      <small role="status">{value.length} of {maxTags}</small>
+      <button type="button" className="addTag" aria-expanded={open} aria-controls={list} onClick={()=>setOpen(!open)}>{open?'Done':detail?'Change':'+ Add tag'}</button>
     </div>
-    {open && !full && <div className="tagChoices" id={list}>
-      {Object.entries(tagGroups).map(([group,tags])=><div key={group} role="group" aria-label={group}><b>{group}</b>
-        <div className="tagRow">{Object.entries(tags).map(([key,name])=>
-          <button key={key} type="button" aria-pressed={value.includes(key)} onClick={()=>toggle(key)}>{name}</button>)}</div></div>)}
+    {open && <div className="tagChoices" id={list}>
+      <div role="group" aria-label="Topic"><b>Topic</b>
+        <div className="tagRow">{Object.keys(topics).map(key=>
+          <button key={key} type="button" aria-pressed={key===topic} onClick={()=>pickTopic(key)}>{tagNames[key]}</button>)}</div></div>
+      <div role="group" aria-label="Detail"><b>Detail</b>
+        {topic?<div className="tagRow">{topics[topic].map(key=>
+          <button key={key} type="button" aria-pressed={key===detail} onClick={()=>pickDetail(key)}>{tagNames[key]}</button>)}</div>:
+          <small>Choose a topic first, and the details that go with it appear here.</small>}</div>
     </div>}
   </fieldset>
 }

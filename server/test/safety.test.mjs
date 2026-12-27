@@ -4,21 +4,22 @@ import {randomUUID} from 'node:crypto'
 import bcrypt from 'bcrypt'
 import {admin,setup} from './support.mjs'
 
-test('up to three tags are saved, filtered, searched and paged, and pasted text is refused',()=>setup(async({t,add,story,guest})=>{
+test('a topic and a detail are saved, filtered, searched and paged, and pasted text is refused',()=>setup(async({t,add,story,guest})=>{
   const w=await add('w')
   const body=t+' '+'b'.repeat(100),log=Array(120).fill([150,'c'])
-  const tagged=(await w.as('/posts','POST',{body,keystroke_log:log,tags:['technical','career','technical']},201)).id
+  const tagged=(await w.as('/posts','POST',{body,keystroke_log:log,tags:['interviews','technical','interviews']},201)).id
   const plain=await story(w,body)
-  assert.deepEqual((await guest('/posts/'+tagged)).tags,['technical','career'])
+  assert.deepEqual((await guest('/posts/'+tagged)).tags,['technical','interviews'])
   assert.deepEqual((await guest('/posts/'+plain)).tags,[])
   await w.as('/posts','POST',{body,keystroke_log:log,tags:['made-up']},400)
-  assert.match((await w.as('/posts','POST',{body,keystroke_log:log,tags:['food','travel','money','funny']},400)).error,/three/)
+  for(const tags of [['food','travel'],['interviews'],['money','interviews'],['food','cooking','funny'],['food','travel','money','funny']])
+    assert.match((await w.as('/posts','POST',{body,keystroke_log:log,tags},400)).error,/one topic and one detail/)
   // One key cannot explain a hundred characters.
   assert.match((await w.as('/posts','POST',{body,keystroke_log:[[100,'c']]},400)).error,/typed/)
   await guest('/posts?tag=made-up','GET',undefined,400)
   const found=async query=>(await guest('/posts?sort=latest&'+query)).posts.map(p=>p.id)
   assert.deepEqual(await found('q='+t+'&tag=technical'),[tagged])
-  assert.deepEqual(await found('q='+t+'&tag=career'),[tagged])
+  assert.deepEqual(await found('q='+t+'&tag=interviews'),[tagged])
   assert.deepEqual(await found('q='+t),[plain,tagged])
   const profile=async q=>(await guest('/users/'+w.name+'?q='+q)).posts.map(p=>p.id)
   assert.deepEqual(await profile('tech'),[tagged])

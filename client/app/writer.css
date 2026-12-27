@@ -177,6 +177,8 @@ dialog:has(.snapshot){width:min(470px,calc(100vw - 24px))}
 .versions :is(h2,h3){margin:0 0 6px;font-size:15px}
 .versions p{margin:8px 0;font-size:14px}
 .versions blockquote{margin:0;max-height:26dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.writer .checkNote{margin:0;padding:7px 16px;border:1px solid #d4c9bc;border-top:0;border-radius:0 0 3px 3px;background:var(--faint);color:var(--strong);font:13.5px/1.45 system-ui}
+.writer textarea:has(+.checkNote){border-bottom-left-radius:0;border-bottom-right-radius:0;outline-offset:-2px}
 .writer .versions .row{justify-content:flex-start;flex-wrap:wrap;gap:4px 20px}
 .versions button,.switched button{color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;min-height:40px}
 .problem{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin:10px 0}

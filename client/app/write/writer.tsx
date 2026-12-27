@@ -40,6 +40,8 @@ function Writer({user}:{user:User}){
   const [others,setOthers]=useState<Version[]>([])
   const [supported,setSupported]=useState(false)
   const [listening,setListening]=useState(false)
+  // From the first dictated words until the draft is published or emptied.
+  const [spoken,setSpoken]=useState(false)
   const [partial,setPartial]=useState('')
   const [lang,setLang]=useState('en-IN')
   const [message,setMessage]=useState('')
@@ -56,9 +58,9 @@ function Writer({user}:{user:User}){
   }
   function show(news:News){
     const d=shared.draft
-    setText(d.body);setTags(d.tags??[]);setOthers(d.others??[]);setStorageError(shared.failed)
+    setText(d.body);setSpoken(d.used_voice);setTags(d.tags??[]);setOthers(d.others??[]);setStorageError(shared.failed)
     if(news.both)setMessage('this draft was changed in two tabs at once. both versions are kept.')
-    else if(news.dropped)setMessage('only 3 tags fit. left out: '+news.dropped.map(t=>tagNames[t]).join(', '))
+    else if(news.dropped)setMessage('a post has one topic and one detail. left out: '+news.dropped.map(t=>tagNames[t]).join(', '))
     else if(news.kept)setMessage('an earlier version of this draft was published or cleared in another tab. your newer words are kept.')
     else if(news.cleared)setMessage('this draft was published or cleared in another tab')
   }
@@ -143,7 +145,7 @@ function Writer({user}:{user:User}){
     setMessage('')
     shared.touch()
     edit(d,next,input.inputType)
-    setText(next);schedule()
+    setText(next);setSpoken(d.used_voice);schedule()
   }
   function mic(){
     if(recognition.current){recognition.current.stop();return}
@@ -251,6 +253,7 @@ function Writer({user}:{user:User}){
         readOnly={listening || busy || !ready} lang={lang} autoComplete="off" autoCorrect="on" spellCheck autoCapitalize="sentences"
         value={text} onChange={change} onPaste={reject} onDrop={reject} onDragOver={e=>e.preventDefault()}
         onKeyDown={e=>{if(pasteShortcut(e))reject(e)}}/>
+      {(listening || spoken) && <p className="checkNote">check your punctuation and spelling before you publish.</p>}
       <div className="row controls">
         <button onClick={mic} aria-pressed={listening} disabled={busy || !ready}><Icon name={listening?'stop':'mic'}/>{listening?'stop':'dictate'}</button>
         <select aria-label="speech language" value={lang} onChange={e=>setLang(e.target.value)} disabled={listening || busy}>

@@ -113,7 +113,7 @@ The home feed loads eight posts at a time. Guests start on Latest. Members start
 | GET /posts?q=…&tag=technical | Public, combines with any sort. q also matches tag names. The website uses only the tag for now. A post matches if any of its tags does |
 | GET /people?q=…&cursor=… | Public, members whose name or username matches |
 | GET /me/replies?q=…&cursor=… | Signed in, replies to your comments |
-| POST /posts | Signed in, sends body, keystroke_log and optional used_voice, voice_log and up to three tags. An optional submission_id (UUID) makes a retry return the first post instead of a second one. Returns the id and score |
+| POST /posts | Signed in, sends body, keystroke_log and optional used_voice, voice_log and tags: one topic, alone or with one of its details. An optional submission_id (UUID) makes a retry return the first post instead of a second one. Returns the id and score |
 | POST and DELETE /posts/:id/like | Signed in, idempotent |
 | PATCH /posts/:id | Author only, for 30 minutes after publishing. Sends body, tags, the keystroke_log of this edit and the revision it started from. An older revision returns 409 with the saved version |
 | GET /public-pages | Public, addresses of posts and writers for the sitemap |
@@ -172,7 +172,7 @@ The first page of a visit plays a two-second animation from `client/app/intro.ts
 
 ### Experience tags and search
 
-A writer can add up to three optional tags, such as Technical, Interviews, Travel or Mental health. Hover over a chosen tag to remove it before publishing. On touch screens the cross is always visible. A tag on a post opens similar posts. The search box in the feed finds members by name or username. Searching post text is still available in the API. The list lives in `server/src/tags.ts` and `client/app/tags.ts`. Change both. Removing a tag that posts already use hides it on those posts. Posts from before migration 009 have no tag.
+Tags are optional. A writer can choose one topic, such as Technical, Financial or Relationships, and then one detail that goes with it, such as Interview or Strategy. Posts from before this keep the tags they have. Hover over a chosen tag to remove it before publishing. On touch screens the cross is always visible. A tag on a post opens similar posts. The search box in the feed finds members by name or username. Searching post text is still available in the API. The list lives in `server/src/tags.ts` and `client/app/tags.ts`. Change both. Removing a tag that posts already use hides it on those posts. Posts from before migration 009 have no tag.
 
 ### Notifications
 
