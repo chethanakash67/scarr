@@ -1230,7 +1230,7 @@ const postsOf=async id=>(await db.query('SELECT id,body,tags FROM posts WHERE us
 test('a draft is never published by another account',async({page})=>{
   const tag=randomUUID().slice(0,8),ann=await member(page,'ann_'+tag)
   const cat=await member(null,'cat_'+tag)
-  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1',[ann,await server('bcrypt').hash('right-pass-1',10)])
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=ANY($1::uuid[])',[[ann,cat],await server('bcrypt').hash('right-pass-1',10)])
   await page.goto(base+'/write')
   await field(page).pressSequentially(long)
   await switchTo(page,cat)
@@ -1238,6 +1238,16 @@ test('a draft is never published by another account',async({page})=>{
   const dialog=page.getByRole('dialog')
   await expect(dialog).toContainText('different account is signed in now')
   await page.screenshot({path:'test-results/switched.png'})
+  expect([(await postsOf(ann)).length,(await postsOf(cat)).length]).toEqual([0,0])
+  // Signing in as the wrong account is refused, and must not hand the draft to it later.
+  await dialog.getByLabel('email').fill('cat_'+tag+'@example.invalid')
+  await dialog.getByLabel('password',{exact:true}).fill('right-pass-1')
+  await dialog.getByRole('button',{name:'sign in',exact:true}).click()
+  await expect(dialog.getByRole('alert')).toContainText('account that started this draft')
+  await page.keyboard.press('Escape')
+  await switchTo(page,cat)
+  await page.getByRole('button',{name:'publish'}).click()
+  await expect(dialog).toContainText('different account is signed in now')
   expect([(await postsOf(ann)).length,(await postsOf(cat)).length]).toEqual([0,0])
   await dialog.getByLabel('email').fill('ann_'+tag+'@example.invalid')
   await dialog.getByLabel('password',{exact:true}).fill('right-pass-1')
@@ -1387,6 +1397,11 @@ test('long conversations open at any reply, move with the address and survive de
   await expect(page.locator('.response.focused')).toContainText('answer 70.')
   await page.evaluate(h=>{location.hash=h},'comment-'+randomUUID())
   await expect(page.getByText('isn’t available any more')).toBeVisible()
+  // After a failed request, trying again still opens the linked reply.
+  await page.route('**/comments?focus='+id(20),route=>route.abort(),{times:1})
+  await page.evaluate(h=>{location.hash=h},'comment-'+id(20))
+  await page.getByRole('button',{name:'try again'}).click()
+  await expect(page.locator('.response.focused')).toContainText('answer 20.')
   // Deleting the replies on screen leaves the rest reachable.
   page.on('dialog',d=>d.accept())
   await page.goto(at)

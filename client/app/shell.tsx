@@ -153,11 +153,12 @@ export function Modal({title,close,children,keepOpen=false}:{title:string,close?
 
 export function Auth({action,close}:{action:Action,close:()=>void}){
   async function complete(user:User){
-    actAs(user.id)
     if(action.kind==='resume' && action.id!==user.id){
       await api('/auth/logout','POST')
       throw Error('sign in with the account that started this draft')
     }
+    // Only now does this tab belong to them. A refused account must not take over the draft.
+    actAs(user.id)
       try{
         if(action.kind==='appreciate' && action.id!==user.id)await api('/accounts/'+action.id+'/appreciation','POST')
         if(action.kind==='bookmark')await api('/posts/'+action.id+'/bookmark','POST')

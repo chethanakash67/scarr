@@ -83,6 +83,8 @@ export function Comments({post,count,onCount,single}:{post:Post,count:number,onC
   const [focus,setFocus]=useState<{id:string,at:number}|null>(null)
   const [gone,setGone]=useState(false)
   const request=useRef(0)
+  // What was asked for last, so trying again asks for the same.
+  const wantedLast=useRef<[string|null,string?]>([null])
   const shown=useRef(items)
   shown.current=items
   const root=useRef<HTMLElement>(null)
@@ -90,6 +92,7 @@ export function Comments({post,count,onCount,single}:{post:Post,count:number,onC
   async function load(next:string|null,target?:string){
     // Only the newest request counts. A link followed meanwhile asks for something else.
     const mine=++request.current
+    wantedLast.current=[next,target]
     setProblem('');setFailed(false);setLoading(true)
     try{
       const query=next?'?cursor='+encodeURIComponent(next):target?'?focus='+target:''
@@ -199,6 +202,6 @@ export function Comments({post,count,onCount,single}:{post:Post,count:number,onC
       </div>}
     </div>)}
     {loading && <p role="status">loading comments…</p>}
-    {(cursor||failed) && <button disabled={loading || saving} onClick={()=>load(cursor)}>{failed?'try again':'older comments'}</button>}
+    {(cursor||failed) && <button disabled={loading || saving} onClick={()=>failed?load(...wantedLast.current):load(cursor)}>{failed?'try again':'older comments'}</button>}
   </section>
 }
