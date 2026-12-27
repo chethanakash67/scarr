@@ -225,10 +225,16 @@ function Writers(){
   const [people,setPeople]=useState<Person[]>([])
   const path=usePathname()
   useEffect(()=>{
-    let here=true
-    if(matchMedia('(min-width: 1100px)').matches)
-      api<Person[]>('/writers').then(list=>{if(here)setPeople(list)}).catch(()=>setPeople([]))
-    return ()=>{here=false}
+    // Asked for once per page, when the panel can first be seen. That may be after a resize.
+    const wide=matchMedia('(min-width: 1100px)')
+    let here=true,asked=false
+    const check=()=>{
+      if(asked || !wide.matches)return
+      asked=true
+      api<Person[]>('/writers').then(list=>{if(here)setPeople(list)}).catch(()=>{asked=false;if(here)setPeople([])})
+    }
+    check();wide.addEventListener('change',check)
+    return ()=>{here=false;wide.removeEventListener('change',check)}
   },[path])
   return <aside className="right">
     {people.length>0 && <section className="panel writers"><h2>recent writers</h2>

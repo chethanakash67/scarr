@@ -19,7 +19,7 @@ test('writers correct a post for 30 minutes, with typed changes only',()=>setup(
   await boss.as(path,'PATCH',change,404)
   const before=await stored()
   const result=await ann.as(path,'PATCH',change)
-  assert.deepEqual(Object.keys(result).sort(),['body','id','made','score','tags'])
+  assert.deepEqual(Object.keys(result).sort(),['body','id','made','revision','score','tags'])
   assert.deepEqual([result.body,result.tags,result.made],[second,['food','business'],'typed'])
   const after=await stored()
   assert.equal(after.char_count,second.length)

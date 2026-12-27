@@ -28,11 +28,12 @@ const details=names.partial({username:true}).extend({
   theme:z.enum(['clay','forest','ocean','plum']),
   photo:z.base64().max(174764).nullable().optional()
 })
+// Only what the member changed is sent, so an older form cannot undo newer choices.
 const settings=z.object({
-  dob:z.iso.date().refine(d=>d>='1900-01-01' && d<=new Date().toISOString().slice(0,10),'enter a valid birth date').nullable(),
-  show_birthday:z.boolean(),show_replies:z.boolean().optional(),
+  dob:z.iso.date().refine(d=>d>='1900-01-01' && d<=new Date().toISOString().slice(0,10),'enter a valid birth date').nullable().optional(),
+  show_birthday:z.boolean().optional(),show_replies:z.boolean().optional(),
   notify_likes:z.boolean().optional(),notify_comments:z.boolean().optional(),notify_follows:z.boolean().optional(),
-  home_feed:z.enum(['for-you','following','latest','top'])
+  home_feed:z.enum(['for-you','following','latest','top']).optional()
 })
 export function profiles(app:Express,signedIn:RequestHandler,limit:(n:number)=>RequestHandler){
   app.get('/me/settings',signedIn,async(_req,res)=>{
@@ -43,8 +44,11 @@ export function profiles(app:Express,signedIn:RequestHandler,limit:(n:number)=>R
   })
   app.patch('/me/settings',signedIn,limit(40),express.json({limit:'4kb'}),async(req,res)=>{
     const s=settings.parse(req.body)
-    await db.query('UPDATE users SET dob=$2,show_birthday=$3,home_feed=$4,show_replies=coalesce($5,show_replies),notify_likes=coalesce($6,notify_likes),notify_comments=coalesce($7,notify_comments),notify_follows=coalesce($8,notify_follows) WHERE id=$1',
-      [res.locals.uid,s.dob,!!s.dob && s.show_birthday,s.home_feed,s.show_replies,s.notify_likes,s.notify_comments,s.notify_follows])
+    // A birthday can only be shown while there is a date of birth.
+    await db.query(`UPDATE users SET dob=CASE WHEN $9 THEN $2::date ELSE dob END,
+      show_birthday=(CASE WHEN $9 THEN $2::date ELSE dob END) IS NOT NULL AND coalesce($3,show_birthday),home_feed=coalesce($4,home_feed),
+      show_replies=coalesce($5,show_replies),notify_likes=coalesce($6,notify_likes),notify_comments=coalesce($7,notify_comments),notify_follows=coalesce($8,notify_follows) WHERE id=$1`,
+      [res.locals.uid,s.dob??null,s.show_birthday,s.home_feed,s.show_replies,s.notify_likes,s.notify_comments,s.notify_follows,s.dob!==undefined])
     res.sendStatus(204)
   })
   app.patch('/me/profile',signedIn,limit(40),express.json({limit:'920kb'}),async(req,res)=>{

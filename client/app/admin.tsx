@@ -14,24 +14,35 @@ function Reports({close,changed}:{close:()=>void,changed:()=>void}){
   const [items,setItems]=useState<Item[]|null>(null)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
+  const [note,setNote]=useState('')
+  const asOf=useRef<string>(undefined)
   async function load(){
     setError('')
-    try{setItems((await api<{reports:Item[]}>('/admin/reports')).reports)}catch(e){setError((e as Error).message)}
+    try{
+      const list=await api<{reports:Item[],as_of:string}>('/admin/reports')
+      asOf.current=list.as_of;setItems(list.reports)
+    }catch(e){setError((e as Error).message)}
   }
   useEffect(()=>{void load()},[])
   async function finish(item:Item){
-    setBusy(true);setError('')
-    try{await api('/admin/reports/'+item.id+'/close','POST');await load();changed()}
-    catch(e){setError((e as Error).message)}
+    setBusy(true);setError('');setNote('')
+    // Only what this list showed is closed. A complaint that came in since stays open.
+    try{await api('/admin/reports/'+item.id+'/close','POST',{as_of:asOf.current});await load();changed()}
+    catch(e){
+      if((e as {status?:number}).status===404){await load();changed();setNote('That report was already handled. The list is up to date now.')}
+      else setError((e as Error).message)
+    }
     finally{setBusy(false)}
   }
   return <>
+    {note && <p role="status">{note}</p>}
     {items?.map(r=><div className="reportRow" key={r.id}>
       <b>{reasons[r.reason]??r.reason}</b>
       <small>{r.comment_id?'Comment':r.post_id?'Post':'Profile'} by @{r.username} · reported by {r.reporter?'@'+r.reporter:'a deleted account'} · {new Date(r.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</small>
       {r.excerpt && <blockquote dir="auto">{r.excerpt}</blockquote>}
       {r.details && <p dir="auto">“{r.details}”</p>}
-      <div><Link href={r.post_id?'/post/'+r.post_id:'/u/'+r.username} onClick={close}>Open</Link>
+      {/* A plain link, so the browser announces a new comment even on the post that is already open. */}
+      <div><a href={r.post_id?'/post/'+r.post_id+(r.comment_id?'#comment-'+r.comment_id:''):'/u/'+r.username} onClick={close}>Open</a>
         <button disabled={busy} onClick={()=>finish(r)}>Mark as handled</button></div>
     </div>)}
     {items?.length===0 && <p>No open reports.</p>}

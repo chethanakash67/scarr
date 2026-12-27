@@ -89,6 +89,15 @@ export function social(app:Express, signedIn:RequestHandler, limit:(n:number)=>R
     res.json(rows)
   })
 
+  // Addresses for search engines. Everything here is already readable without an account.
+  app.get('/public-pages',async(_req,res)=>{
+    const {rows:[found]}=await db.query(`SELECT
+      ARRAY(SELECT id FROM posts WHERE deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 40000) AS posts,
+      ARRAY(SELECT username FROM users u WHERE suspended_at IS NULL AND NOT needs_username
+        AND EXISTS(SELECT 1 FROM posts WHERE user_id=u.id AND deleted_at IS NULL) ORDER BY username LIMIT 9000) AS people`)
+    res.json(found)
+  })
+
   // Finds members by public name or username. Email addresses are never searched or returned.
   app.get('/people',async(req,res)=>{
     const {q,cursor}=people.parse(req.query)

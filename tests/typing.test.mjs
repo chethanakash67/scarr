@@ -74,6 +74,24 @@ test('the voice marker goes once every dictated word is deleted',()=>{
   edit(d,'Hello there','historyUndo')
   assert.equal(d.used_voice,true)
 })
+test('undoing a typed change never brings back an older dictation',()=>{
+  const d=empty()
+  const type=text=>{for(let i=1;i<=text.length;i++)edit(d,text.slice(0,i),'insertText')}
+  dictate(d,'we went home');d.voice_log=[[0,3]]
+  const said=d.body
+  // Backspaced away one letter at a time.
+  for(let n=said.length-1;n>=0;n--)edit(d,said.slice(0,n),'deleteContentBackward')
+  assert.deepEqual([d.used_voice,d.voice_log],[false,[]])
+  type('Typed instead.')
+  edit(d,'Typed instead','deleteContentBackward');edit(d,'Typed instead.','historyUndo')
+  assert.deepEqual([d.used_voice,d.voice_log],[false,[]])
+  // Clearing the typed text and undoing that is still typed text.
+  edit(d,'','deleteContentBackward');edit(d,'Typed instead.','historyUndo')
+  assert.equal(d.used_voice,false)
+  // Undoing all the way back to the spoken words, in two steps, restores their pauses.
+  edit(d,'','historyUndo');edit(d,said.slice(0,7),'historyUndo');edit(d,said,'historyUndo')
+  assert.deepEqual([d.used_voice,d.voice_log],[true,[[0,3]]])
+})
 test('voice never fabricates typing and respects the Unicode limit',()=>{
   const d=empty()
   assert.ok(dictate(d,'𐐀'.repeat(5000)))

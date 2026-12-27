@@ -21,6 +21,12 @@ function engine(){
 export function WritePage({user}:{user:User|null}){
   return user?<Writer key={user.id} user={user}/>:<><Back/><Auth action={{kind:'write'}} close={()=>location.replace('/')}/></>
 }
+// A random ID that also works on plain http addresses, where randomUUID is missing.
+function newId(){
+  const b=crypto.getRandomValues(new Uint8Array(16))
+  b[6]=b[6]&15|64;b[8]=b[8]&63|128
+  return [...b].map((x,i)=>([4,6,8,10].includes(i)?'-':'')+x.toString(16).padStart(2,'0')).join('')
+}
 function Writer({user}:{user:User}){
   const {signIn}=useSession()
   const key='longhand:v1:'+user.id
@@ -33,6 +39,8 @@ function Writer({user}:{user:User}){
   const done=useRef(false)
   // Set when storage refused a save, so this tab holds the only copy.
   const unsaved=useRef(false)
+  // Set while new words or tags wait for the next save.
+  const fresh=useRef(false)
   const [text,setText]=useState('')
   const [ready,setReady]=useState(false)
   const [tags,setTags]=useState<string[]>([])
@@ -44,6 +52,8 @@ function Writer({user}:{user:User}){
   const [storageError,setStorageError]=useState(false)
   const [busy,setBusy]=useState(false)
   const [restored,setRestored]=useState(false)
+  // Another account signed in from a different tab. This draft must not become theirs.
+  const [switched,setSwitched]=useState(false)
   const count=[...text.trim()].length
   function save(){
     clearTimeout(timer.current)
@@ -51,7 +61,7 @@ function Writer({user}:{user:User}){
     try {
       if(!draft.current.body && !draft.current.keystroke_log.length && !draft.current.tags?.length)localStorage.removeItem(key)
       else localStorage.setItem(key,JSON.stringify(draft.current))
-      unsaved.current=false;setStorageError(false)
+      unsaved.current=fresh.current=false;setStorageError(false)
     } catch {unsaved.current=true;setStorageError(true)}
   }
   function schedule(){
@@ -80,7 +90,9 @@ function Writer({user}:{user:User}){
     setRestored(!!adopt())
     function shared(e:StorageEvent){
       if(e.key!==key || done.current || recognition.current || unsaved.current)return
-      clearTimeout(timer.current)
+      // Words typed a moment ago are newer than a draft that was just published elsewhere.
+      if(e.newValue===null && fresh.current){save();return}
+      clearTimeout(timer.current);fresh.current=false
       const before=draft.current.body
       if(before && !adopt())setMessage('this draft was published or cleared in another tab')
       else adopt()
@@ -94,7 +106,11 @@ function Writer({user}:{user:User}){
       // Browsers that give no text here are checked again once it changes.
       if(blocked.test(e.inputType) || (e.inputType==='insertReplacementText' && e.data && !correction(e.data)))reject(e)
     }
-    let away=false
+    let away=false,here=true
+    // Signing out alone is handled when publishing, which then asks to sign in.
+    function whoAmI(){
+      api<{user:User|null}>('/auth/me').then(r=>{if(here)setSwitched(!!r.user && r.user.id!==user.id)}).catch(()=>{})
+    }
     function lost(){
       if(!away){away=true;record(draft.current,'f')}
       save()
@@ -104,6 +120,7 @@ function Writer({user}:{user:User}){
       away=false
       if(!recognition.current && !done.current && !unsaved.current)adopt()
       record(draft.current,'g');schedule()
+      whoAmI()
     }
     // Leaving already saved this tab. A later save could undo work from another one.
     function hide(){
@@ -118,6 +135,7 @@ function Writer({user}:{user:User}){
     window.addEventListener('storage',shared)
     document.addEventListener('visibilitychange',visibility)
     return ()=>{
+      here=false
       hide()
       const r=recognition.current
       recognition.current=null
@@ -141,6 +159,7 @@ function Writer({user}:{user:User}){
     if(pasted(d.body,next,input.inputType)){el.value=d.body;reject(e);return}
     setMessage('')
     edit(d,next,input.inputType)
+    fresh.current=true
     setText(next);schedule()
   }
   function mic(){
@@ -214,16 +233,25 @@ function Writer({user}:{user:User}){
   }
   async function publish(){
     if(busy || listening || count<80 || count>5000)return
-    setBusy(true);setMessage('');save()
-    const {body,keystroke_log,used_voice,voice_log=[],tags=[]}=draft.current
+    setBusy(true);setMessage('')
+    const {body,keystroke_log,used_voice,voice_log=[],tags=[],sent}=draft.current
+    // The same text keeps its ID, so trying again after a lost answer opens the first post.
+    const id=sent?.body===body && sent.tags===tags.join()?sent.id:newId()
+    draft.current.sent={id,body,tags:tags.join()}
+    save()
     try{
-      const post=await api<{id:string}>('/posts','POST',{body,keystroke_log,used_voice,tags,...(used_voice?{voice_log}:{})})
+      const post=await api<{id:string}>('/posts','POST',{submission_id:id,body,keystroke_log,used_voice,tags,...(used_voice?{voice_log}:{})})
       done.current=true
-      try{localStorage.removeItem(key)}catch{}
+      // Another tab may have added to the draft meanwhile. Clear only what was published.
+      try{
+        const now=JSON.parse(localStorage.getItem(key)??'null')
+        if(!now || (now.body===body && (now.tags??[]).join()===tags.join()))localStorage.removeItem(key)
+      }catch{}
       location.replace('/post/'+post.id)
     }catch(e){
       setBusy(false)
       if((e as {status:number}).status===401)signIn({kind:'resume',id:user.id})
+      else if((e as {code?:string}).code==='other_account'){setSwitched(true);signIn({kind:'resume',id:user.id,switched:true})}
       else setMessage((e as Error).message)
     }
   }
@@ -232,6 +260,7 @@ function Writer({user}:{user:User}){
     <section className="writer">
       <h1>write something</h1>
       <p>no pasting, just type what happened. you can also dictate, then fix any word the mic got wrong.</p>
+      {switched && <p className="switched" role="alert">A different account is signed in now. This draft belongs to @{user.username} and is safe on this device. <button onClick={()=>signIn({kind:'resume',id:user.id,switched:true})}>Sign in as @{user.username}</button></p>}
       <textarea ref={area} aria-label="your experience" placeholder="what happened?" rows={11}
         readOnly={listening || busy || !ready} lang={lang} autoComplete="off" autoCorrect="on" spellCheck autoCapitalize="sentences"
         value={text} onChange={change} onPaste={reject} onDrop={reject} onDragOver={e=>e.preventDefault()}
@@ -244,7 +273,7 @@ function Writer({user}:{user:User}){
         </select>
         <small>{count} / 5000</small>
       </div>
-      <TagPicker value={tags} disabled={busy || !ready} onChange={next=>{draft.current.tags=next;setTags(next);schedule()}}/>
+      <TagPicker value={tags} disabled={busy || !ready} onChange={next=>{draft.current.tags=next;fresh.current=true;setTags(next);schedule()}}/>
       {listening && <p aria-live="polite">{partial || 'listening… take your time, pauses are fine.'}</p>}
       <p className="feedback" role="status">{message || (count<80?(80-count)+' more characters to publish':'ready to publish')}</p>
       <div className="row publish">

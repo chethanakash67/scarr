@@ -8,7 +8,7 @@ import Link from 'next/link'
 import {useRouter} from 'next/navigation'
 import {EditPost,hasKeptEdit,type Edited} from './edit-post'
 import {useState,useEffect,useLayoutEffect,useRef} from 'react'
-import {arrived,keep,keepScroll,latest,note,restored} from './restore'
+import {arrived,followedAgain,keep,keepScroll,latest,note,restored,stillFollowed} from './restore'
 import {api,type Post,type Feed} from './model'
 import {Icon,Modal,useSession} from './shell'
 
@@ -99,8 +99,8 @@ export function Story({post:given,single=false,onPin,onUnsave}:{post:Post,single
     }
   }
   function corrected(next:Edited){
-    const {body,tags,score,made}=next
-    setEdited({body,tags,score,made});note(post.id,{body,tags,score,made});setEditing(false)
+    const {body,tags,score,made,revision}=next
+    setEdited({body,tags,score,made,revision});note(post.id,{body,tags,score,made,revision});setEditing(false)
     // Lets Back and Forward show the new text on this page too.
     if(single)router.refresh()
   }
@@ -140,15 +140,26 @@ export function Story({post:given,single=false,onPin,onUnsave}:{post:Post,single
 }
 
 export function Timeline({initial,endpoint,filtered}:{initial:Feed,endpoint:string,filtered:boolean}){
-  const {explain}=useSession()
+  const {explain,changes}=useSession()
+  const following=initial.sort==='following'
   // Choosing Home or the current tab again delivers a new first page.
   const [shown,setShown]=useState(initial)
   const [start]=useState(()=>restored<Pick<Feed,'posts'|'next_cursor'>>(endpoint))
-  const [posts,setPosts]=useState(()=>start?latest(start.value.posts):initial.posts)
+  const [posts,setPosts]=useState(()=>{
+    if(!start)return initial.posts
+    const back=latest(start.value.posts)
+    return following?stillFollowed(back):back
+  })
   const [cursor,setCursor]=useState(start?start.value.next_cursor:initial.next_cursor)
   useEffect(()=>{keep(endpoint,{posts,next_cursor:cursor})},[endpoint,posts,cursor])
   const opened=useRef(initial)
-  useEffect(()=>{if(!start || opened.current!==initial)arrived(initial.posts)},[initial,start])
+  useEffect(()=>{
+    if(start && opened.current===initial)return
+    arrived(initial.posts)
+    if(following)followedAgain(initial.posts)
+  },[initial,start])
+  // Unfollowing someone takes their stories out of Following.
+  useEffect(()=>{if(following)setPosts(old=>{const next=stillFollowed(old);return next.length===old.length?old:next})},[changes,following])
   useLayoutEffect(()=>{
     if(start)window.scrollTo(0,start.y)
     return keepScroll(endpoint,start?.y)
@@ -158,14 +169,19 @@ export function Timeline({initial,endpoint,filtered}:{initial:Feed,endpoint:stri
   if(shown!==initial){setShown(initial);setPosts(initial.posts);setCursor(initial.next_cursor);setError('')}
   async function load(){
     setLoading(true);setError('')
+    const asked=Date.now()
     try{
       const page=await api<Feed>(endpoint+'&cursor='+encodeURIComponent(cursor!))
       arrived(page.posts)
-      setPosts(prev=>[...prev,...page.posts.filter(p=>!prev.some(old=>p.id===old.id))])
+      if(following)followedAgain(page.posts,asked)
+      const more=following?stillFollowed(page.posts):page.posts
+      setPosts(prev=>[...prev,...more.filter(p=>!prev.some(old=>p.id===old.id))])
       setCursor(page.next_cursor)
     }catch(e){setError((e as Error).message)}
     finally{setLoading(false)}
   }
+  // Everything loaded may be gone after an unfollow while older stories remain.
+  useEffect(()=>{if(following && !posts.length && cursor && !loading && !error)void load()},[following,posts.length,cursor,loading,error])
   return <>
     {posts.map(post=><Story key={post.id} post={post}/>)}
     {error && <p role="alert">{error}</p>}

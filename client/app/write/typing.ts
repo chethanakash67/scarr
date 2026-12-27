@@ -1,5 +1,9 @@
 type Kind='c'|'s'|'b'|'d'|'n'|'p'|'f'|'g'
-export type Draft={body:string,keystroke_log:[number,Kind][],used_voice:boolean,last:number,had_voice?:boolean,tag?:string,tags?:string[],voice_log?:[number,number][],cleared_log?:[number,number][]}
+export type Draft={body:string,keystroke_log:[number,Kind][],used_voice:boolean,last:number,tag?:string,tags?:string[],voice_log?:[number,number][],
+  // The last texts that were deleted completely, for undo. `run` is the text before the current deletions.
+  cleared?:{text:string,voice:boolean,log:[number,number][]}[],run?:string,
+  // The ID given to exactly this text when it was sent, so trying again cannot publish it twice.
+  sent?:{id:string,body:string,tags:string}}
 export const empty=():Draft=>({body:'',used_voice:false,keystroke_log:[],last:0})
 export const blocked=/^(insertFromPaste|insertFromDrop|insertFromYank)/
 // Choosing a correction from the browser's spelling menu. A rewritten sentence is not one.
@@ -40,16 +44,22 @@ export function edit(d:Draft,next:string,inputType:string){
   if(a>start)record(d,inputType?.includes('Forward')?'d':'b')
   // Undo and redo bring back text that was logged when it was first typed or spoken.
   if(!inputType?.startsWith('history'))for(const ch of next.slice(start,b))record(d,ch==='\n'?'n':'.!?'.includes(ch)?'s':'c')
+  const before=d.body
   d.body=next
+  // Backspacing leaves one letter just before the end, so remember where the deleting began.
+  const run=d.run??before
+  if(b>start)delete d.run
+  else d.run=run
   // Nothing dictated is left once the text is gone. The typing log stays.
   if(!next.trim()){
-    d.had_voice||=d.used_voice;d.used_voice=false
+    if(before.trim())d.cleared=[...d.cleared??[],{text:run,voice:d.used_voice,log:d.voice_log??[]}].slice(-6)
     // Speech that was deleted must not count towards what is said next.
-    if(d.voice_log?.length){d.cleared_log=d.voice_log;d.voice_log=[]}
+    d.used_voice=false;d.voice_log=[]
+    delete d.run
   }
-  // Undo can bring dictated words back, and the marker with them.
-  else if(d.had_voice && inputType?.startsWith('history') && b>start){
-    d.used_voice=true
-    if(d.cleared_log){d.voice_log=[...d.cleared_log,...(d.voice_log??[])].slice(0,6000);delete d.cleared_log}
+  // Undo can bring back text that was deleted completely. It was dictated only if that text was.
+  else if(!before.trim() && inputType?.startsWith('history')){
+    const back=[...d.cleared??[]].reverse().find(c=>c.text.includes(next.trim()))
+    if(back?.voice){d.used_voice=true;d.voice_log=back.log}
   }
 }

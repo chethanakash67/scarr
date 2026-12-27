@@ -103,7 +103,7 @@ export function write(ear:Ear,d:Draft,phrase:string,lang:string){
   if(!body.trim() || ended.test(body) || /\n\s*$/.test(body))text=capital(text)
   const joined=body+(/\S$/.test(body) && !text.startsWith('\n')?' ':'')+text
   if([...joined].length>5000)return false
-  d.body=joined;d.used_voice=true
+  d.body=joined;d.used_voice=true;delete d.run
   ear.open=!marked.test(joined.trimEnd()) && !/\n$/.test(joined)
   // What was heard beyond this phrase belongs to the next one, and so does the silence before it.
   ear.lead=ear.pauses.find(([n])=>n===consumed)?.[1]??0

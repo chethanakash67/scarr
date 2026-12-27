@@ -98,7 +98,9 @@ test('reports reach administrators once and close together',()=>setup(async({poo
   await one.as('/reports','POST',{...about,reason:'boring'},400)
   await one.as('/reports','POST',{...about,id:randomUUID()},404)
   await bad.as('/reports','POST',about,400)
-  for(let i=0;i<2;i++)await one.as('/reports','POST',about,204)
+  await one.as('/reports','POST',{...about,details:'first words'},204)
+  // The same open report is not stored twice, and the reporter is told what is on file.
+  assert.deepEqual(await one.as('/reports','POST',{...about,reason:'harassment',details:'new words'}),{already:{reason:'copied',details:'first words'}})
   await two.as('/reports','POST',{...about,details:'same as a website'},204)
   await two.as('/reports','POST',{kind:'comment',id:comment.id,reason:'harassment'},204)
   await two.as('/reports','POST',{kind:'member',id:bad.id,reason:'spam'},204)

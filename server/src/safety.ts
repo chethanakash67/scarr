@@ -68,23 +68,36 @@ export function safety(app:Express,o:{signedIn:RequestHandler,adminOnly:RequestH
     }[kind],[id])
     if(!target){missing(res);return}
     if(target.user_id===res.locals.uid){res.status(400).json({error:'you cannot report yourself'});return}
-    // A second report of the same thing changes nothing while the first is open.
-    await db.query(`INSERT INTO reports(reporter_id,user_id,post_id,comment_id,reason,details)
-      VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,[res.locals.uid,target.user_id,target.post_id,target.comment_id,reason,details])
-    res.sendStatus(204)
+    // A second report of the same thing changes nothing while the first is open. Say so,
+    // and show what administrators have. The first may be handled just before we look.
+    const what=[res.locals.uid,target.user_id,target.post_id,target.comment_id]
+    for(let i=0;i<3;i++){
+      const added=await db.query(`INSERT INTO reports(reporter_id,user_id,post_id,comment_id,reason,details)
+        VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,[...what,reason,details])
+      if(added.rowCount){res.sendStatus(204);return}
+      const {rows:[first]}=await db.query(`SELECT reason,details FROM reports WHERE reporter_id=$1 AND user_id=$2
+        AND post_id IS NOT DISTINCT FROM $3 AND comment_id IS NOT DISTINCT FROM $4 AND resolved_at IS NULL`,what)
+      if(first){res.json({already:first});return}
+    }
+    res.status(409).json({error:'your report could not be saved. try again.'})
   })
   app.get('/admin/reports',signedIn,adminOnly,async(_req,res)=>{
+    // Take the time first. Anything newer than the list has not been seen.
+    const {rows:[{now}]}=await db.query('SELECT now()::timestamptz(3) AS now')
     const {rows}=await db.query(`SELECT r.id,r.reason,r.details,r.created_at,r.post_id,r.comment_id,
         accused.username,reporter.username AS reporter,left(coalesce(c.body,p.body),240) AS excerpt
       ${openReports} ORDER BY r.created_at,r.id LIMIT 50`)
-    res.json({reports:rows})
+    res.json({reports:rows,as_of:now})
   })
-  // Closing a report closes every open report about the same thing.
-  app.post('/admin/reports/:id/close',signedIn,adminOnly,async(req,res)=>{
-    const {rowCount}=await db.query(`UPDATE reports r SET resolved_at=now() FROM reports t
-      WHERE t.id=$1 AND r.resolved_at IS NULL AND r.user_id=t.user_id
-        AND r.post_id IS NOT DISTINCT FROM t.post_id AND r.comment_id IS NOT DISTINCT FROM t.comment_id`,[uuid.parse(req.params.id)])
-    if(!rowCount){missing(res);return}
+  // Closing a report closes every open report about the same thing that was in the
+  // administrator's list. One that is already closed must not close a later complaint.
+  app.post('/admin/reports/:id/close',signedIn,adminOnly,small,async(req,res)=>{
+    const {as_of}=z.object({as_of:z.iso.datetime().optional()}).parse(req.body??{})
+    const {rowCount}=await db.query(`WITH t AS (SELECT * FROM reports WHERE id=$1 AND resolved_at IS NULL FOR UPDATE)
+      UPDATE reports r SET resolved_at=now() FROM t
+      WHERE r.resolved_at IS NULL AND r.user_id=t.user_id AND (r.id=t.id OR r.created_at<=coalesce($2::timestamptz,now()))
+        AND r.post_id IS NOT DISTINCT FROM t.post_id AND r.comment_id IS NOT DISTINCT FROM t.comment_id`,[uuid.parse(req.params.id),as_of??null])
+    if(!rowCount){res.status(404).json({error:'That report was already handled.'});return}
     res.sendStatus(204)
   })
 

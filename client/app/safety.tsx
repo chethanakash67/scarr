@@ -13,6 +13,7 @@ export function Report({kind,id,label='report'}:{kind:'post'|'comment'|'member',
   const {user,signIn}=useSession()
   const [open,setOpen]=useState(false)
   const [sent,setSent]=useState(false)
+  const [already,setAlready]=useState<{reason:string,details:string}|null>(null)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   async function send(e:FormEvent<HTMLFormElement>){
@@ -20,8 +21,8 @@ export function Report({kind,id,label='report'}:{kind:'post'|'comment'|'member',
     const form=new FormData(e.currentTarget)
     setBusy(true);setError('')
     try{
-      await api('/reports','POST',{kind,id,reason:form.get('reason'),details:form.get('details')})
-      setSent(true)
+      const result=await api<{already:{reason:string,details:string}}|undefined>('/reports','POST',{kind,id,reason:form.get('reason'),details:form.get('details')})
+      setAlready(result?.already??null);setSent(true)
     }catch(e){
       if((e as {status:number}).status===401){setOpen(false);signIn({kind:'login'})}
       else setError((e as Error).message)
@@ -29,8 +30,10 @@ export function Report({kind,id,label='report'}:{kind:'post'|'comment'|'member',
   }
   return <>
     <button type="button" className="report" aria-label={'report this '+kind} onClick={()=>user?setOpen(true):signIn({kind:'login'})}>{label}</button>
-    {open && <Modal title={sent?'Report sent':'Report this '+kind} close={()=>{if(!busy){setOpen(false);setSent(false)}}}>
-      {sent?<p role="status">Thank you. An administrator will look at it. The person isn’t told who reported them.</p>:
+    {open && <Modal title={already?'Already reported':sent?'Report sent':'Report this '+kind} close={()=>{if(!busy){setOpen(false);setSent(false);setAlready(null)}}}>
+      {already?<div role="status"><p>You already reported this {kind==='member'?'profile':kind}, and an administrator hasn’t handled it yet. This new report was not added.</p>
+        <p>They have your first one: <b>{reasons[already.reason]??already.reason}</b>{already.details && <>, “{already.details}”</>}.</p>
+        <p>You can report it again once that one has been handled.</p></div>:sent?<p role="status">Thank you. An administrator will look at it. The person isn’t told who reported them.</p>:
       <form className="editProfile" onSubmit={send}>
         <label>What’s wrong?<select name="reason" required defaultValue="">
           <option value="" disabled>Choose a reason</option>

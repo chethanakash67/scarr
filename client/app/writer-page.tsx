@@ -9,7 +9,7 @@ import {Icon,Write,useSession} from './shell'
 import {Story} from './timeline'
 import {arrived,keep,keepScroll,latest,restored} from './restore'
 
-type Reply={id:string,body:string,created_at:string,post_id:string,excerpt:string,username:string,display_name:string|null}
+type Reply={id:string,body:string,created_at:string,post_id:string,excerpt:string,username:string,display_name:string|null,is_reply?:boolean,reply_to_username?:string|null}
 type PageData=Partial<Feed> & {replies?:Reply[]}
 type Metrics={likes:number,comments:number,words:number,posts:number,daily:{date:string,count:number}[]}
 const views={posts:'Posts',top:'Most liked',replies:'Replies',saved:'Saved',insights:'Insights'}
@@ -86,8 +86,10 @@ function Insights(){
 }
 
 function ReplyItem({reply:r,received}:{reply:Reply,received:boolean}){
+  // Name the person who was answered. If they can’t be shown, say whose post it is.
+  const to=!received && r.reply_to_username
   return <article className="replyItem">
-    <div className="row"><Link href={'/u/'+r.username}>{received?<>{r.display_name} @{r.username} replied to you</>:'Reply to @'+r.username}</Link>
+    <div className="row"><Link href={'/u/'+(to||r.username)}>{received?<>{r.display_name} @{r.username} replied to you</>:to?'Reply to @'+to:(r.is_reply?'Reply':'Comment')+' on @'+r.username+'’s post'}</Link>
       {received && <time dateTime={r.created_at}>{date(r.created_at)}</time>}</div>
     <Link className="replyLink" href={'/post/'+r.post_id+'#comment-'+r.id}>
       <blockquote dir="auto">{received && <small>Your comment</small>}{r.excerpt}</blockquote>
@@ -97,13 +99,19 @@ function ReplyItem({reply:r,received}:{reply:Reply,received:boolean}){
   </article>
 }
 
+// A post taken out of Saved on its own page must not come back with the list.
+function again(page:PageData,view:Listed):PageData{
+  if(!page.posts)return page
+  const posts=latest(page.posts)
+  return {...page,posts:view==='saved'?posts.filter(p=>p.bookmarked):posts}
+}
 function Collection({p,initial,view,own}:{p:Profile,initial:Feed,view:Listed,own:boolean}){
   const place='profile:'+p.id+':'+view
   const [start]=useState(()=>restored<{page:PageData,q:string}>(place))
   const [input,setInput]=useState(start?.value.q??'')
   const [q,setQuery]=useState(start?.value.q??'')
   const [version,refresh]=useState(0)
-  const [page,setPage]=useState<PageData>(()=>start?{...start.value.page,...(start.value.page.posts?{posts:latest(start.value.page.posts)}:{})}:view==='posts'?initial:{})
+  const [page,setPage]=useState<PageData>(()=>start?again(start.value.page,view):view==='posts'?initial:{})
   const [loading,setLoading]=useState(!start && view!=='posts')
   const [error,setError]=useState('')
   const request=useRef(0)

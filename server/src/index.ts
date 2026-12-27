@@ -59,7 +59,8 @@ const bodySchema=z.object({
   // Pause lengths and word counts from dictation. Drafts from before this have none.
   voice_log:z.array(z.tuple([z.number().int().nonnegative(),z.number().int().positive().max(200)])).max(6000).default([]),
   // Pages opened before tags could be combined still send one.
-  tag:z.enum(tagKeys,'choose tags from the list').nullish()
+  tag:z.enum(tagKeys,'choose tags from the list').nullish(),
+  submission_id:z.uuid().optional()
 }).refine(x=>x.used_voice || x.keystroke_log.some(([,t])=>t==='c'||t==='s'||t==='n'),'missing typing history')
   // Every typed character leaves an event, so pasted text has too few. A full log cannot tell.
   .refine(x=>x.used_voice || x.keystroke_log.length>=20000
@@ -97,6 +98,14 @@ app.use(async(req,res,next)=>{
         res.locals.isAdmin=admin
       }
     }
+  }
+  // A tab names the member it was opened for. After an account switch in another tab, its
+  // changes would otherwise be made as somebody else. Signing in and out stays possible.
+  const member=req.headers['x-scarr-member']
+  if(member && res.locals.uid && member!==res.locals.uid && !['GET','HEAD','OPTIONS'].includes(req.method)
+    && (!req.path.startsWith('/auth/') || req.path==='/auth/logout-all')){
+    res.status(409).json({code:'other_account',error:'This browser is now signed in to a different account. Nothing was changed. Reload the page to go on.'})
+    return
   }
   next()
 })
@@ -137,6 +146,7 @@ const made="CASE WHEN NOT p.used_voice THEN 'typed' WHEN (p.score_breakdown->'vo
 const editTime="interval '30 minutes'"
 const select = `SELECT p.id, p.body,p.user_id,p.char_count,p.created_at,${shownScore} AS score,
   ${made},CASE WHEN p.user_id=$1 AND p.created_at>now()-${editTime} THEN p.created_at+${editTime} END AS editable_until,
+  CASE WHEN p.user_id=$1 THEN p.revision END AS revision,
   p.pinned_at,p.tags,u.username,
   (SELECT saved_at FROM bookmarks WHERE user_id=$1 AND post_id=p.id) AS saved_at,u.display_name,u.avatar_version,
   (SELECT count(*)::int FROM comments WHERE post_id=p.id AND deleted_at IS NULL AND ${unblocked('user_id','$1')}) AS comment_count,
@@ -196,27 +206,52 @@ app.get('/users/:username',async(req,res)=>{
   res.json({user,...await page(req.query,res.locals.uid,user.id)})
 })
 app.post('/posts',signedIn,limit(12),express.json({limit:'650kb'}),async(req,res)=>{
-  const {body,keystroke_log,used_voice,voice_log,tags,tag}=bodySchema.parse(req.body)
+  const {body,keystroke_log,used_voice,voice_log,tags,tag,submission_id}=bodySchema.parse(req.body)
   const count=[...body].length
   const spoken=used_voice && voice_log.length?voice_log:null
   const {score,breakdown}=scorePost(body,keystroke_log,spoken)
   const chosen=[...new Set(tags.length?tags:tag?[tag]:[])]
-  const {rows}=await db.query(`INSERT INTO posts AS p(user_id,body,char_count,score,score_breakdown,keystroke_log,used_voice,tags,voice_log)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,${shownScore} AS score`,
-    [res.locals.uid,body,count,score,breakdown,JSON.stringify(keystroke_log),used_voice,chosen,spoken && JSON.stringify(spoken)])
+  const insert=()=>db.query(`INSERT INTO posts AS p(user_id,body,char_count,score,score_breakdown,keystroke_log,used_voice,tags,voice_log,submission_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+    ON CONFLICT (user_id,submission_id) WHERE submission_id IS NOT NULL DO NOTHING RETURNING id,${shownScore} AS score`,
+    [res.locals.uid,body,count,score,breakdown,JSON.stringify(keystroke_log),used_voice,chosen,spoken && JSON.stringify(spoken),submission_id??null])
+  let {rows}=await insert()
+  if(!rows.length){
+    // The first attempt arrived even though its answer was lost. Hand back that post.
+    const known=[res.locals.uid,submission_id]
+    const {rows:[first]}=await db.query(`SELECT id,${shownScore} AS score FROM posts p WHERE user_id=$1 AND submission_id=$2 AND deleted_at IS NULL`,known)
+    if(first){res.json(first);return}
+    // It was deleted since, so this really is a new one.
+    await db.query('UPDATE posts SET submission_id=NULL WHERE user_id=$1 AND submission_id=$2 AND deleted_at IS NOT NULL',known)
+    rows=(await insert()).rows
+    if(!rows.length){res.status(409).json({error:'this story is being published already. check your profile.'});return}
+  }
   res.status(201).json(rows[0])
 })
 app.patch('/posts/:id',signedIn,limit(40),express.json({limit:'650kb'}),async(req,res)=>{
-  const {body,keystroke_log,tags}=z.object(written).parse(req.body)
+  const {body,keystroke_log,tags,revision}=z.object({...written,revision:z.number().int().nonnegative().optional()}).parse(req.body)
+  const chosen=[...new Set(tags)]
   const args=[id.parse(req.params.id),res.locals.uid]
   const client=await db.connect()
   try{
     await client.query('BEGIN')
     const refuse=async(status:number,error:string)=>{await client.query('ROLLBACK');res.status(status).json({error})}
-    const {rows:[post]}=await client.query(`SELECT body,keystroke_log,CASE WHEN used_voice THEN voice_log END AS heard,
+    const {rows:[post]}=await client.query(`SELECT body,tags,revision,keystroke_log,CASE WHEN used_voice THEN voice_log END AS heard,
       created_at>now()-${editTime} AS open FROM posts WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE`,args)
     if(!post){await refuse(404,'nothing here');return}
     if(!post.open){await refuse(403,'posts can be edited for 30 minutes after publishing. that time is over.');return}
+    const now=()=>client.query(`SELECT id,body,tags,revision,${shownScore} AS score,${made} FROM posts p WHERE id=$1`,[args[0]])
+    // Trying again after a lost answer finds the edit already saved.
+    if(body===post.body && chosen.join()===post.tags.join()){
+      const {rows}=await now()
+      await client.query('COMMIT');res.json(rows[0]);return
+    }
+    // Never replace an edit this one did not start from. The writer sees both versions.
+    if(revision!==undefined && revision!==post.revision){
+      const {rows:[latest]}=await now()
+      await client.query('ROLLBACK')
+      res.status(409).json({code:'edited_elsewhere',error:'This post was edited in another tab or on another device. Your changes are not saved yet.',latest});return
+    }
     // The first typing log cannot vouch for new words, so the edit needs keys of its own.
     if(keystroke_log.length<20000 && typedKeys(keystroke_log)<Math.floor(added(post.body,body)*.95)){
       await refuse(400,'this text was not typed here. type your changes out.');return
@@ -227,7 +262,7 @@ app.patch('/posts/:id',signedIn,limit(40),express.json({limit:'650kb'}),async(re
       await client.query('UPDATE posts SET body=$2,char_count=$3,keystroke_log=$4,score=$5,score_breakdown=$6 WHERE id=$1',
         [args[0],body,[...body].length,JSON.stringify(log),score,breakdown])
     }
-    const {rows}=await client.query(`UPDATE posts AS p SET tags=$2,tag=NULL WHERE id=$1 RETURNING id,body,tags,${shownScore} AS score,${made}`,[args[0],[...new Set(tags)]])
+    const {rows}=await client.query(`UPDATE posts AS p SET tags=$2,tag=NULL,revision=revision+1 WHERE id=$1 RETURNING id,body,tags,revision,${shownScore} AS score,${made}`,[args[0],chosen])
     await client.query('COMMIT')
     res.json(rows[0])
   }catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}

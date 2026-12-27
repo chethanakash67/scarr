@@ -6,6 +6,8 @@ import type {Post} from './model'
 const kept=new Map<string,unknown>()
 const places=new Map<string,number>()
 const recent=new Map<string,Partial<Post>>()
+// Writers unfollowed here, and when. Following lists loaded before that still show them.
+const left=new Map<string,number>()
 let returning=false
 if(typeof window!=='undefined'){
   window.addEventListener('popstate',()=>{returning=true})
@@ -36,4 +38,9 @@ export const cameFromFeed=()=>feedBefore
 // A like or save made on another page is newer than the list being handed back.
 export function note(id:string,change:Partial<Post>){recent.set(id,{...recent.get(id),...change})}
 export function latest(posts:Post[]){return posts.map(p=>({...p,...recent.get(p.id)}))}
-export function arrived(posts:Post[]){for(const p of posts)recent.delete(p.id)}
+// Lists kept from before these posts arrived are older still, so remember the new state.
+export function arrived(posts:Post[]){for(const p of posts)if(recent.has(p.id))recent.set(p.id,p)}
+export function followed(id:string,yes:boolean){if(yes)left.delete(id);else left.set(id,Date.now())}
+export const stillFollowed=(posts:Post[])=>posts.filter(p=>!left.has(p.user_id))
+/** A Following list asked for after someone was unfollowed is right about who is in it. */
+export function followedAgain(posts:Post[],asked=Date.now()){for(const p of posts)if((left.get(p.user_id)??Infinity)<asked)left.delete(p.user_id)}

@@ -113,21 +113,24 @@ The home feed loads eight posts at a time. Guests start on Latest. Members start
 | GET /posts?q=…&tag=technical | Public, combines with any sort. q also matches tag names. The website uses only the tag for now. A post matches if any of its tags does |
 | GET /people?q=…&cursor=… | Public, members whose name or username matches |
 | GET /me/replies?q=…&cursor=… | Signed in, replies to your comments |
-| POST /posts | Signed in, sends body, keystroke_log and optional used_voice, voice_log and up to three tags. Returns the id and score |
+| POST /posts | Signed in, sends body, keystroke_log and optional used_voice, voice_log and up to three tags. An optional submission_id (UUID) makes a retry return the first post instead of a second one. Returns the id and score |
 | POST and DELETE /posts/:id/like | Signed in, idempotent |
-| PATCH /posts/:id | Author only, for 30 minutes after publishing. Sends body, tags and the keystroke_log of this edit |
+| PATCH /posts/:id | Author only, for 30 minutes after publishing. Sends body, tags, the keystroke_log of this edit and the revision it started from. An older revision returns 409 with the saved version |
+| GET /public-pages | Public, addresses of posts and writers for the sitemap |
 | DELETE /posts/:id | Author or admin, sets deleted_at |
 | GET /admin/summary | Admin only, totals for members, posts and comments |
 | GET /admin/users?q=...&cursor=... | Admin only, searchable members with email, join date, post count and status |
 | POST and DELETE /admin/users/:id/suspension | Admin only, blocks or restores sign-in |
-| GET /admin/reports and POST /admin/reports/:id/close | Admin only, open reports and marking them handled |
+| GET /admin/reports and POST /admin/reports/:id/close | Admin only, open reports and marking them handled. Closing also closes the other reports about the same thing up to the as_of time of the list |
 | DELETE /admin/users/:id | Admin only, permanently deletes the account and its related content |
 
 Passwords use bcrypt at cost 12 with an 8-character minimum and a 72-byte ceiling. Sessions use signed seven-day JWTs in HTTP-only SameSite=Lax cookies. Logout clears the browser cookie. A password reset revokes existing sessions. Otherwise a copied token can remain valid until expiry. Zod validates requests, Helmet sets API headers, and CORS plus an origin check restrict browser writes. The default limits are 30 authentication attempts and 12 post attempts per IP per 15 minutes.
 
-Writers can correct a post for 30 minutes after publishing, from **edit** on the post. The server checks the time and accepts only typed changes: the edit needs about as many typed characters as it adds to the old text. Dictation is not offered while editing. The new keys are added to the stored log and the post is scored again. An edit never touches the unpublished draft.
+Writers can correct a post for 30 minutes after publishing, from **edit** on the post. The server checks the time and accepts only typed changes: the edit needs about as many typed characters as it adds to the old text. Dictation is not offered while editing. The new keys are added to the stored log and the post is scored again. An edit never touches the unpublished draft. If the post was changed in another tab or device since editing began, nothing is overwritten: the editor shows the saved version beside the writer's own text.
 
-After trimming outer whitespace, the body must have 80–5,000 Unicode code points. The writer holds up to 5,000 code points including spaces. Text is rendered as plain text. There are no embeds. Drafts and their timing data persist per user in localStorage on this browser until publish or clearing site data. Tabs share one draft and follow each other's edits. They are readable on the device, including after logout. Avoid shared devices for sensitive drafts. Soft deletion removes a story from public queries and averages. It leaves its body, likes and event log in PostgreSQL.
+Each page sends the ID of the member it was opened for in the X-Scarr-Member header. After switching accounts in another tab, the API refuses its changes with 409, and the writer keeps the draft and asks for the right account.
+
+After trimming outer whitespace, the body must have 80–5,000 Unicode code points. The writer holds up to 5,000 code points including spaces. Text is rendered as plain text. There are no embeds. Drafts and their timing data persist per user in localStorage on this browser until publish or clearing site data. Tabs share one draft and follow each other's edits. Publishing clears only the text that was published. Unsent comments and replies are kept in sessionStorage for that tab, per member, until they are sent or cancelled. They are readable on the device, including after logout. Avoid shared devices for sensitive drafts. Soft deletion removes a story from public queries and averages. It leaves its body, likes and event log in PostgreSQL.
 
 ### The score is a signal, never proof
 
@@ -204,6 +207,12 @@ The writer tools draw on [Medium's story pins](https://help.medium.com/hc/en-us/
 The desktop sidebar and mobile My profile control use the signed-in account summary. Click a username to open a public profile. Follower counts open paginated public lists. The active account can follow and unfollow other writers. Recent writers are selected from visible posts.
 
 Comments are public plain text, 1–1,000 Unicode code points. Open comments to read them or sign in to write one. A sign-in started here returns to that post and focuses the comment box. A follow started as a guest finishes after sign-in. **Reply** answers a comment. Replies sit under the comment that started the conversation, and a deleted comment with replies leaves a placeholder. A writer can delete their own comments. An administrator can delete any comment. Deleting a post hides its thread. Comment text has no typing score.
+
+A link ending in #comment-ID opens the conversation around that comment. Earlier and later replies load from there. GET /posts/:id/comments takes focus=ID, and the replies endpoint takes cursor for later or before for earlier ones.
+
+PATCH /me/settings changes only the fields it receives. POST /reports returns 204 for a new report, or 200 with the reason already on file while the member's first one is open.
+
+Shared post links show how the story begins. /robots.txt and /sitemap.xml are made for each request from `CLIENT_ORIGIN` and list public posts and their writers, without dates.
 
 Run migrations before starting the API. The Windows launcher runs them automatically.
 

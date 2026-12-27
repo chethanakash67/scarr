@@ -1,6 +1,7 @@
 import type {Express,RequestHandler} from 'express'
 import {z} from 'zod'
 import {db,fold,unblocked} from './db.js'
+import {answered} from './comments.js'
 
 const uuid=z.uuid()
 const cursor=z.tuple([z.iso.datetime(),uuid])
@@ -53,8 +54,9 @@ export function writing(app:Express,signedIn:RequestHandler,limit:(n:number)=>Re
       try{data=JSON.parse(Buffer.from(raw,'base64url').toString())}catch{data=null}
       after=cursor.parse(data)
     }
+    // The name is the post's author. A reply also names whom it answers, while that comment is visible.
     const {rows}=await db.query(`SELECT c.id,c.body,c.created_at,c.post_id,left(p.body,180) AS excerpt,
-        a.username,a.display_name
+        a.username,a.display_name,c.reply_to IS NOT NULL AS is_reply,${answered('$2')}
       FROM comments c JOIN users u ON c.user_id=u.id JOIN posts p ON c.post_id=p.id JOIN users a ON a.id=p.user_id
       WHERE u.id=$1 AND (u.id=$2 OR u.show_replies) AND c.deleted_at IS NULL AND p.deleted_at IS NULL
         AND ${unblocked('u.id','$2')} AND ${unblocked('p.user_id','$2')}

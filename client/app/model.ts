@@ -7,7 +7,7 @@ export type Profile=User & {writer:Writer,cover_version:string|null,show_replies
   about:string,headline:string,location:string,website:string,theme:string,birthday:string|null,blocked_by_me?:boolean,follower_count:number,following_count:number,followed_by_me:boolean,post_count:number,average_score:number|null,created_at:string}
 export type Post=Pick<User,'avatar_version'|'display_name'> & {
   bookmarked:boolean,tags?:string[],pinned_at:string|null,id:string,username:string,body:string,user_id:string,created_at:string,score:number,
-  made:'typed'|'spoken'|'both',editable_until?:string|null,
+  made:'typed'|'spoken'|'both',editable_until?:string|null,revision?:number|null,
   liked_by_me:boolean,like_count:number,comment_count:number,followed_by_me:boolean
 }
 export type Notice=Pick<User,'username'|'display_name'|'avatar_version'> & {
@@ -15,14 +15,18 @@ export type Notice=Pick<User,'username'|'display_name'|'avatar_version'> & {
 }
 export type Notices={items:Notice[],as_of:string,next_cursor:string|null}
 export type Feed={sort:Sort,posts:Post[],next_cursor:string|null,user?:Profile}
+// The member this tab was opened for. The API refuses changes once another account is signed in.
+let member=''
+export function actAs(id?:string){member=id??''}
 export async function api<T>(path:string,method='GET',data?:unknown):Promise<T>{
   // A failed connection otherwise shows the browser's own wording, such as "Failed to fetch".
   const response=await fetch('/api'+path,{
     method,cache:'no-store',credentials:'same-origin',
-    ...(data===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+    headers:{...(data===undefined?{}:{'Content-Type':'application/json'}),...(member?{'x-scarr-member':member}:{})},
+    ...(data===undefined?{}:{body:JSON.stringify(data)})
   }).catch(()=>{throw Error('couldn’t reach the server. check your connection and try again.')})
   if(response.status===204)return undefined as T
   const result=await response.json().catch(()=>null)
-  if(!response.ok || !result)throw Object.assign(new Error(result?.error || 'couldn’t reach the server. try again.'),{status:response.status,code:result?.code as string|undefined})
+  if(!response.ok || !result)throw Object.assign(new Error(result?.error || 'couldn’t reach the server. try again.'),{status:response.status,code:result?.code as string|undefined,latest:result?.latest as unknown})
   return result
 }

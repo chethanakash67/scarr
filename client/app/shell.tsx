@@ -1,15 +1,15 @@
 'use client'
 import Link,{useLinkStatus} from 'next/link'
 import {usePathname,useRouter} from 'next/navigation'
-import {createContext,useContext,useRef,useState,useEffect,useCallback} from 'react'
-import {api,type User,type Profile} from './model'
+import {createContext,useContext,useRef,useState,useEffect,useLayoutEffect,useCallback} from 'react'
+import {actAs,api,type User,type Profile} from './model'
 import {Columns,Initial} from './community'
 import {AccountForm} from './account-form'
 import {AdminPanel} from './admin'
 import {Pen} from './pen'
-import {cameFromFeed,visit} from './restore'
+import {cameFromFeed,followed,visit} from './restore'
 
-type Action={kind:'appreciate',id:string}|{kind:'write'|'login'|'signup'}|{kind:'like'|'bookmark'|'resume',id:string}|{kind:'comment',id:string,reply?:string}|{kind:'follow',username:string,remove:boolean}
+type Action={kind:'appreciate',id:string}|{kind:'write'|'login'|'signup'}|{kind:'like'|'bookmark',id:string}|{kind:'resume',id:string,switched?:boolean}|{kind:'comment',id:string,reply?:string}|{kind:'follow',username:string,remove:boolean}
 type SessionValue={
   user:Profile|null,signIn:(action:Action)=>void,explain:()=>void,refreshNotices:()=>void,
   changes:Record<string,Profile>,update:(profile:Profile,followChanged?:boolean)=>void
@@ -55,6 +55,8 @@ export function Write(){
 }
 export function Shell({initial,children}:{initial:Profile|null,children:React.ReactNode}){
   const path=usePathname()
+  // Runs before any effect of the page, so its first request already carries the member.
+  useLayoutEffect(()=>actAs(initial?.id),[initial?.id])
   useEffect(()=>visit(path),[path])
   const [unread,setUnread]=useState(0)
   const asked=useRef(0)
@@ -73,6 +75,7 @@ export function Shell({initial,children}:{initial:Profile|null,children:React.Re
   },[refreshNotices,path])
   const [changes,setChanges]=useState<Record<string,Profile>>({})
   function update(person:Profile,followChanged=false){
+    if(followChanged)followed(person.id,person.followed_by_me)
     setChanges(old=>{
       const next={...old,[person.id]:person}
       if(followChanged && initial && initial.id!==person.id){
@@ -150,6 +153,7 @@ export function Modal({title,close,children,keepOpen=false}:{title:string,close?
 
 export function Auth({action,close}:{action:Action,close:()=>void}){
   async function complete(user:User){
+    actAs(user.id)
     if(action.kind==='resume' && action.id!==user.id){
       await api('/auth/logout','POST')
       throw Error('sign in with the account that started this draft')
@@ -176,6 +180,6 @@ export function Auth({action,close}:{action:Action,close:()=>void}){
       else location.reload()
   }
   const hint=action.kind==='bookmark'?'to save this post privately':action.kind==='appreciate'?'to appreciate this writer':action.kind==='comment'?(action.reply?'to reply':'to write a comment'):action.kind==='follow'?(action.remove?'to unfollow @':'to follow @')+action.username:
-    action.kind==='like'?'to like this post':action.kind==='resume'?'your session expired. sign in to keep writing.':action.kind==='write'?'to write something':''
+    action.kind==='like'?'to like this post':action.kind==='resume'?(action.switched?'a different account is signed in now. sign in with the account that wrote this to go on.':'your session expired. sign in to keep writing.'):action.kind==='write'?'to write something':''
   return <AccountForm signup={action.kind==='signup'} resume={action.kind==='resume'} hint={hint} complete={complete} close={close}/>
 }

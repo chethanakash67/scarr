@@ -1,5 +1,5 @@
 'use client'
-import {useEffect,useState,type FormEvent} from 'react'
+import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {api,feedLabels,type Profile,type Settings} from './model'
 import {Cover,Glyph} from './profile-art'
 import {Modal} from './shell'
@@ -131,16 +131,20 @@ export function ProfileSettings({close}:{close:()=>void}){
   const [error,setError]=useState('')
   const [dob,setDob]=useState('')
   const load=()=>api<Settings>('/me/settings')
+  // What this form started from. Only differences are saved, so it cannot undo a newer choice.
+  const first=useRef<Settings>(null)
   useEffect(()=>{
-    load().then(s=>{setDob(s.dob??'');setData(s)}).catch(e=>setError(e.message))
+    load().then(s=>{first.current=s;setDob(s.dob??'');setData(s)}).catch(e=>setError(e.message))
   },[])
   async function save(e:FormEvent<HTMLFormElement>){
     e.preventDefault()
     const form=new FormData(e.currentTarget)
     setBusy(true);setError('')
     try{
-      await api('/me/settings','PATCH',{dob:dob||null,show_birthday:!!dob && form.has('show_birthday'),show_replies:form.has('show_replies'),home_feed:form.get('home_feed'),
-        notify_likes:form.has('notify_likes'),notify_comments:form.has('notify_comments'),notify_follows:form.has('notify_follows')})
+      const chosen={dob:dob||null,show_birthday:!!dob && form.has('show_birthday'),show_replies:form.has('show_replies'),home_feed:form.get('home_feed'),
+        notify_likes:form.has('notify_likes'),notify_comments:form.has('notify_comments'),notify_follows:form.has('notify_follows')}
+      const changed=Object.entries(chosen).filter(([key,value])=>value!==first.current![key as keyof Settings])
+      if(changed.length)await api('/me/settings','PATCH',Object.fromEntries(changed))
       location.reload()
     }catch(e){setError((e as Error).message);setBusy(false)}
   }

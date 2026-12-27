@@ -17,15 +17,16 @@ function decode(raw:unknown){
   try{value=JSON.parse(Buffer.from(z.string().max(200).parse(raw),'base64url').toString())}catch{value=null}
   return place.parse(value)
 }
-const live=(c:string,viewer:string)=>`${c}.deleted_at IS NULL AND ${unblocked(c+'.user_id',viewer)}`
+export const live=(c:string,viewer:string)=>`${c}.deleted_at IS NULL AND ${unblocked(c+'.user_id',viewer)}`
 // Whom a reply answers. The name is left out once that comment is deleted or hidden.
-const answered=(viewer:string)=>`(SELECT a.username FROM comments o JOIN users a ON a.id=o.user_id
+export const answered=(viewer:string)=>`(SELECT a.username FROM comments o JOIN users a ON a.id=o.user_id
   WHERE o.id=c.reply_to AND ${live('o',viewer)}) AS reply_to_username`
 const fields='c.id,c.body,c.user_id,c.created_at,c.thread_id,c.reply_to,u.username,u.display_name'
-const preview=3,page=20
+const preview=3,page=20,around=10
 
+type Part={replies:Record<string,unknown>[],replies_cursor:string|null,earlier_cursor?:string|null}
 /** Up to `size` replies for each thread, oldest first, with the total and a cursor for more. */
-async function replies(threads:string[],viewer:string|null,size:number,after:readonly [string|null,string|null]=[null,null]){
+async function replies(threads:string[],viewer:string|null,size:number,after:readonly [string|null,string|null]=[null,null]):Promise<Map<string,Part>>{
   const {rows}=await db.query(`SELECT * FROM (
       SELECT ${fields},${answered('$2')},
         row_number() OVER (PARTITION BY c.thread_id ORDER BY c.created_at,c.id)::int AS n
@@ -37,6 +38,15 @@ async function replies(threads:string[],viewer:string|null,size:number,after:rea
     const list=rows.filter(r=>r.thread_id===id).map(({n,...r})=>r)
     return [id,{replies:list.slice(0,size),replies_cursor:list.length>size?encode(list[size-1]):null}]
   }))
+}
+
+/** The replies just before a place in a conversation, oldest first, with a cursor for earlier ones. */
+async function earlier(thread:string,viewer:string|null,size:number,before:readonly [string|null,string|null]){
+  const {rows}=await db.query(`SELECT ${fields},${answered('$2')} FROM comments c JOIN users u ON u.id=c.user_id
+    WHERE c.thread_id=$1 AND ${live('c','$2')} AND (c.created_at,c.id)<($4,$5::uuid)
+    ORDER BY c.created_at DESC,c.id DESC LIMIT $3+1`,[thread,viewer,size,...before])
+  const list=rows.slice(0,size).reverse()
+  return {replies:list,earlier_cursor:rows.length>size?encode(list[0]):null}
 }
 
 export function comments(app:Express,signedIn:RequestHandler,limit:(n:number)=>RequestHandler){
@@ -57,24 +67,34 @@ export function comments(app:Express,signedIn:RequestHandler,limit:(n:number)=>R
     const {rows}=await db.query(`${roots("($3::timestamptz IS NULL OR (c.created_at,c.id)<($3,$4::uuid))")}
       ORDER BY c.created_at DESC,c.id DESC LIMIT 11`,[id,viewer,...after])
     const shown=rows.slice(0,10)
-    // Opened from a notification: put that conversation first, with the reply in it.
-    let first:{id:string}|undefined
+    // Opened from a link: put that conversation first, with the replies around the one asked for.
+    let first:{id:string}|undefined,target:(Row & {live:boolean})|undefined
     if(focus){
+      target=(await db.query(`SELECT c.id,c.created_at,c.thread_id,${live('c','$2')} AS live FROM comments c WHERE c.id=$1 AND c.post_id=$3`,[focus,viewer,id])).rows[0]
       const [root]=(await db.query(roots('c.id=(SELECT coalesce(thread_id,id) FROM comments WHERE id=$3 AND post_id=$1)'),[id,viewer,focus])).rows
       if(root)shown.splice(0,shown.length,root,...shown.filter(c=>c.id!==root.id))
       first=root
     }
     const threads=await replies(shown.map(c=>c.id),viewer,preview)
-    if(first)for(const [key,value] of await replies([first.id],viewer,100))threads.set(key,value)
-    res.json({comments:shown.map(c=>({...conceal(c),...threads.get(c.id)})),next_cursor:rows.length>10?encode(rows[9]):null,total:post.total})
+    if(first && target){
+      if(target.id===first.id)threads.set(first.id,(await replies([first.id],viewer,page)).get(first.id)!)
+      else{
+        const from=[target.created_at,target.id] as const
+        const [before,after]=await Promise.all([earlier(first.id,viewer,around,from),replies([first.id],viewer,around,from)])
+        const own=target.live?(await db.query(`SELECT ${fields},${answered('$2')} FROM comments c JOIN users u ON u.id=c.user_id WHERE c.id=$1`,[target.id,viewer])).rows:[]
+        const rest=after.get(first.id)!
+        threads.set(first.id,{replies:[...before.replies,...own,...rest.replies],replies_cursor:rest.replies_cursor,earlier_cursor:before.earlier_cursor})
+      }
+    }
+    res.json({...(focus?{found:!!target?.live}:{}),comments:shown.map(c=>({...conceal(c),...threads.get(c.id)})),next_cursor:rows.length>10?encode(rows[9]):null,total:post.total})
   })
   app.get('/posts/:id/comments/:comment/replies',async(req,res)=>{
     const id=uuid.parse(req.params.id),thread=uuid.parse(req.params.comment),viewer=res.locals.uid??null
-    const after=decode(req.query.cursor)
+    const after=decode(req.query.cursor),before=decode(req.query.before)
     const known=await db.query(`SELECT 1 FROM comments c JOIN posts p ON p.id=c.post_id
       WHERE c.id=$1 AND p.id=$2 AND p.deleted_at IS NULL AND ${unblocked('p.user_id','$3')}`,[thread,id,viewer])
     if(!known.rowCount){missing(res);return}
-    res.json((await replies([thread],viewer,page,after)).get(thread))
+    res.json(before[0]?await earlier(thread,viewer,page,before):(await replies([thread],viewer,page,after)).get(thread))
   })
   app.post('/posts/:id/comments',signedIn,limit(45),express.json({limit:'12kb'}),async(req,res)=>{
     const {body,reply_to}=comment.parse(req.body)

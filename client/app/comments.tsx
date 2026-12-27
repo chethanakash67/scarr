@@ -8,15 +8,25 @@ import {pasted,pasteShortcut} from './write/typing'
 
 type Comment={id:string,body:string,user_id:string,username:string,display_name:string|null,created_at:string,
   thread_id?:string|null,reply_to?:string|null,reply_to_username?:string|null}
-type Thread=Comment & {unavailable?:boolean,replies:Comment[],replies_cursor:string|null}
-type Page={comments:Thread[],next_cursor:string|null,total:number}
+type Thread=Comment & {unavailable?:boolean,replies:Comment[],replies_cursor:string|null,earlier_cursor?:string|null}
+type Page={comments:Thread[],next_cursor:string|null,total:number,found?:boolean}
+// Unsent comments, kept for this tab until they are sent or cancelled. Each belongs to one
+// member and one comment or post. The map stands in when the browser refuses storage.
+const unsent=new Map<string,string>()
+function keepText(key:string,text:string){
+  if(text)unsent.set(key,text)
+  else unsent.delete(key)
+  try{text?sessionStorage.setItem(key,text):sessionStorage.removeItem(key)}catch{}
+}
+function keptText(key:string){
+  try{return sessionStorage.getItem(key)??unsent.get(key)??''}catch{return unsent.get(key)??''}
+}
 const status=(e:unknown)=>(e as {status?:number}).status
 
 function CommentForm({post,target,added,close,disabled,id,label}:{
   post:string,target?:Comment,added:(c:Comment)=>void,close?:()=>void,disabled?:boolean,id?:string,label:string
 }){
   const {user,signIn}=useSession()
-  // Kept only when a session ends while writing, so nothing is lost by signing in again.
   const key='longhand:reply:'+(target?.id??post)+':'+user!.id
   const [body,setBody]=useState('')
   const [saving,setSaving]=useState(false)
@@ -24,7 +34,7 @@ function CommentForm({post,target,added,close,disabled,id,label}:{
   const [problem,setProblem]=useState('')
   const box=useRef<HTMLTextAreaElement>(null)
   useEffect(()=>{
-    try{setBody(sessionStorage.getItem(key)??'')}catch{}
+    setBody(keptText(key))
     if(target)box.current?.focus()
   },[key])
   function refuse(e:{preventDefault():void}){e.preventDefault();setHint('pasting is off here, just type it out')}
@@ -34,13 +44,11 @@ function CommentForm({post,target,added,close,disabled,id,label}:{
     setSaving(true);setProblem('')
     try{
       const made=await api<Comment>('/posts/'+post+'/comments','POST',{body:body.trim(),...(target?{reply_to:target.id}:{})})
-      try{sessionStorage.removeItem(key)}catch{}
+      keepText(key,'')
       setBody('');added(made)
     }catch(e){
-      if(status(e)===401){
-        try{sessionStorage.setItem(key,body)}catch{}
-        signIn({kind:'comment',id:post,reply:target?.id})
-      }else setProblem((e as Error).message)
+      if(status(e)===401)signIn({kind:'comment',id:post,reply:target?.id})
+      else setProblem((e as Error).message)
     }finally{setSaving(false)}
   }
   return <form className="reply" onSubmit={submit}>
@@ -50,12 +58,12 @@ function CommentForm({post,target,added,close,disabled,id,label}:{
       onChange={e=>{
         if(pasted(body,e.target.value,(e.nativeEvent as InputEvent).inputType)){refuse(e);return}
         setHint('')
-        if([...e.target.value].length<=1000)setBody(e.target.value)
+        if([...e.target.value].length<=1000){setBody(e.target.value);keepText(key,e.target.value)}
       }}/>
     {hint && <p role="status" className="muted">{hint}</p>}
     {problem && <p role="alert">{problem}</p>}
     <div className="row"><small>{[...body].length} / 1000</small>
-      <span>{close && <button type="button" disabled={saving} onClick={close}>cancel</button>}
+      <span>{close && <button type="button" disabled={saving} onClick={()=>{keepText(key,'');close()}}>cancel</button>}
         <button className="primary" disabled={disabled || saving || !body.trim()}>{target?'post reply':'post comment'}</button></span>
     </div>
   </form>
@@ -71,30 +79,52 @@ export function Comments({post,count,onCount,single}:{post:Post,count:number,onC
   const [failed,setFailed]=useState(false)
   // The comment whose reply box is open, and the one a notification pointed at.
   const [answering,setAnswering]=useState<string|null>(null)
-  const [focus,setFocus]=useState<string|null>(null)
+  // `at` changes every time, so opening the same link again scrolls to it again.
+  const [focus,setFocus]=useState<{id:string,at:number}|null>(null)
+  const [gone,setGone]=useState(false)
+  const request=useRef(0)
+  const shown=useRef(items)
+  shown.current=items
   const root=useRef<HTMLElement>(null)
   const endpoint='/posts/'+post.id+'/comments'
   async function load(next:string|null,target?:string){
+    // Only the newest request counts. A link followed meanwhile asks for something else.
+    const mine=++request.current
     setProblem('');setFailed(false);setLoading(true)
     try{
       const query=next?'?cursor='+encodeURIComponent(next):target?'?focus='+target:''
       const data=await api<Page>(endpoint+query)
+      if(mine!==request.current)return
       setItems(prev=>next?[...prev,...data.comments.filter(c=>!prev.some(old=>old.id===c.id))]:data.comments)
       onCount(data.total);setCursor(data.next_cursor)
-      if(target && data.comments.some(c=>c.id===target || c.replies.some(r=>r.id===target)))setFocus(target)
-    }catch(e){setProblem((e as Error).message);setFailed(true)}
-    finally{setLoading(false)}
+      if(target){
+        setGone(data.found===false)
+        setFocus(data.found===false?null:{id:target,at:mine})
+      }
+    }catch(e){if(mine===request.current){setProblem((e as Error).message);setFailed(true)}}
+    finally{if(mine===request.current)setLoading(false)}
   }
   useEffect(()=>{
-    const target=single?/^#comment-([0-9a-f-]{36})$/.exec(location.hash)?.[1]:undefined
-    void load(null,target)
+    const wanted=()=>single?/^#comment-([0-9a-f-]{36})$/.exec(location.hash)?.[1]:undefined
+    void load(null,wanted())
+    // Another comment link on the same post changes only the end of the address.
+    const moved=()=>{
+      const target=wanted()
+      if(!target)return
+      if(shown.current.some(c=>(c.id===target && !c.unavailable) || c.replies.some(r=>r.id===target))){
+        // Whatever is still loading was asked for before this link.
+        request.current++;setLoading(false);setGone(false);setFocus({id:target,at:request.current})
+      }else void load(null,target)
+    }
+    window.addEventListener('hashchange',moved)
+    return ()=>{request.current++;window.removeEventListener('hashchange',moved)}
   },[endpoint,single])
   useEffect(()=>{
     if(!focus)return
-    root.current?.querySelector('#comment-'+focus)?.scrollIntoView({block:'center'})
+    root.current?.querySelector('#comment-'+focus.id)?.scrollIntoView({block:'center'})
     // Someone who signed in to reply gets the box they asked for.
     try{
-      if(user && sessionStorage.getItem('longhand:answer')===focus)setAnswering(focus)
+      if(user && sessionStorage.getItem('longhand:answer')===focus.id)setAnswering(focus.id)
       sessionStorage.removeItem('longhand:answer')
     }catch{}
   },[focus,user])
@@ -111,27 +141,29 @@ export function Comments({post,count,onCount,single}:{post:Post,count:number,onC
     setItems(old=>c.thread_id?old.map(t=>t.id===c.thread_id?{...t,replies:[...t.replies,c]}:t):[{...c,replies:[],replies_cursor:null},...old])
     onCount(count+1);setAnswering(null)
   }
-  async function more(thread:Thread){
+  async function more(thread:Thread,before=false){
     setSaving(true);setProblem('')
     try{
-      const data=await api<Pick<Thread,'replies'|'replies_cursor'>>(endpoint+'/'+thread.id+'/replies?cursor='+encodeURIComponent(thread.replies_cursor!))
+      const data=await api<Pick<Thread,'replies'|'replies_cursor'|'earlier_cursor'>>(endpoint+'/'+thread.id+'/replies?'+(before?'before='+encodeURIComponent(thread.earlier_cursor!):'cursor='+encodeURIComponent(thread.replies_cursor!)))
       setItems(old=>old.map(t=>{
         if(t.id!==thread.id)return t
         // A reply just written here already sits at the end.
         const known=new Set(data.replies.map(r=>r.id))
         const all=[...t.replies.filter(r=>!known.has(r.id)),...data.replies].sort((a,b)=>a.created_at<b.created_at?-1:a.created_at>b.created_at?1:a.id<b.id?-1:1)
-        return {...t,replies:all,replies_cursor:data.replies_cursor}
-      }))
+        return {...t,replies:all,...(before?{earlier_cursor:data.earlier_cursor}:{replies_cursor:data.replies_cursor})}
+      }).filter(worthKeeping))
     }catch(e){setProblem((e as Error).message)}
     finally{setSaving(false)}
   }
+  // A deleted comment keeps its place while replies to it remain, also ones not loaded yet.
+  function worthKeeping(t:Thread){return !t.unavailable || t.replies.length>0 || !!t.replies_cursor || !!t.earlier_cursor}
   async function remove(id:string){
     if(!window.confirm('delete this comment?'))return
     setSaving(true);setProblem('')
     try{
       await api(endpoint+'/'+id,'DELETE')
       setItems(old=>old.map(t=>t.id===id?{...t,unavailable:true}:{...t,replies:t.replies.filter(r=>r.id!==id)})
-        .filter(t=>!t.unavailable || t.replies.length))
+        .filter(worthKeeping))
       onCount(Math.max(0,count-1))
     }catch(e){
       if(status(e)===401)signIn({kind:'login'})
@@ -140,7 +172,7 @@ export function Comments({post,count,onCount,single}:{post:Post,count:number,onC
   }
   function entry(c:Comment){
     return <>
-      <div className={'response'+(c.id===focus?' focused':'')} id={'comment-'+c.id}>
+      <div className={'response'+(c.id===focus?.id?' focused':'')} id={'comment-'+c.id}>
         <Link href={'/u/'+c.username}>{c.display_name} @{c.username}</Link>
         <p dir="auto">{c.reply_to!==c.thread_id && c.reply_to_username && <Link className="answers" href={'/u/'+c.reply_to_username}>@{c.reply_to_username}</Link>}{c.body}</p>
         <div className="responseActions">
@@ -156,10 +188,12 @@ export function Comments({post,count,onCount,single}:{post:Post,count:number,onC
     {user?<CommentForm post={post.id} added={added} disabled={loading || failed} id={single?'reply':undefined} label="write a comment"/>:
       <button className="prompt" onClick={()=>signIn({kind:'comment',id:post.id})}><Icon name="comment"/>sign in or sign up to comment</button>}
     {problem && <p role="alert">{problem}</p>}
-    {!items.length && !loading && !failed && <p className="muted">no comments yet</p>}
+    {gone && <p role="status" className="muted">The comment you were looking for isn’t available any more.</p>}
+    {!items.length && !cursor && !loading && !failed && <p className="muted">no comments yet</p>}
     {items.map(t=><div key={t.id} className="conversation">
       {t.unavailable?<p className="response muted">This comment isn’t available.</p>:entry(t)}
-      {(t.replies.length>0 || t.replies_cursor) && <div className="replies" role="group" aria-label={t.unavailable?'replies':'replies to @'+t.username}>
+      {(t.replies.length>0 || t.replies_cursor || t.earlier_cursor) && <div className="replies" role="group" aria-label={t.unavailable?'replies':'replies to @'+t.username}>
+        {t.earlier_cursor && <button disabled={saving || loading} onClick={()=>more(t,true)}>show earlier replies</button>}
         {t.replies.map(r=><div key={r.id}>{entry(r)}</div>)}
         {t.replies_cursor && <button disabled={saving || loading} onClick={()=>more(t)}>show more replies</button>}
       </div>}

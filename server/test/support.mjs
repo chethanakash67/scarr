@@ -30,7 +30,7 @@ export async function setup(run){
     const {rows:[u]}=await pool.query('INSERT INTO users(username,email,password_hash,google_sub,display_name,email_verified_at) VALUES($1,$2,$3,$4,$1,now()) RETURNING id',[t+name,email,hash,sub])
     ids.push(u.id)
     const token=jwt.sign({version:0,adminOtp:name==='boss'},process.env.JWT_SECRET,{issuer:'longhand',subject:u.id,expiresIn:'1h'})
-    return {id:u.id,name:t+name,as:agent('longhand_session='+token)}
+    return {id:u.id,name:t+name,cookie:'longhand_session='+token,as:agent('longhand_session='+token)}
   }
   const story=async(user,body,...tags)=>(await pool.query(`INSERT INTO posts(user_id,body,char_count,score,score_breakdown,keystroke_log,tags)
     VALUES($1,$2,char_length($2),0,$3,'[]',$4) RETURNING id`,[user.id,body,zero,tags])).rows[0].id
