@@ -3,10 +3,11 @@ import {useEffect,useRef,useState} from 'react'
 import {api,type User} from '../model'
 import {Auth,Back,Icon,useSession} from '../shell'
 
-import {empty,record,edit,pasted,pasteShortcut,blocked,correction} from './typing'
+import {record,edit,pasted,pasteShortcut,blocked,correction,type Version} from './typing'
+import {SharedDraft,type News} from './shared-draft'
 import {align,hear,listenFrom,settle,write,type Ear} from './voice'
 import {TagPicker} from '../tag-picker'
-import {cleanTags} from '../tags'
+import {cleanTags,tagNames} from '../tags'
 type SpeechResult={isFinal:boolean,0:{transcript:string}}
 type Recognition={
   lang:string,continuous:boolean,interimResults:boolean,start():void,stop():void,abort():void,
@@ -21,29 +22,22 @@ function engine(){
 export function WritePage({user}:{user:User|null}){
   return user?<Writer key={user.id} user={user}/>:<><Back/><Auth action={{kind:'write'}} close={()=>location.replace('/')}/></>
 }
-// A random ID that also works on plain http addresses, where randomUUID is missing.
-function newId(){
-  const b=crypto.getRandomValues(new Uint8Array(16))
-  b[6]=b[6]&15|64;b[8]=b[8]&63|128
-  return [...b].map((x,i)=>([4,6,8,10].includes(i)?'-':'')+x.toString(16).padStart(2,'0')).join('')
-}
 function Writer({user}:{user:User}){
   const {signIn}=useSession()
-  const key='longhand:v1:'+user.id
-  const draft=useRef(empty())
+  // Every read and write of the saved draft goes through this. It never replaces newer words.
+  const [shared]=useState(()=>new SharedDraft(user.id,()=>localStorage,cleanTags))
   const area=useRef<HTMLTextAreaElement>(null)
   const recognition=useRef<Recognition|null>(null)
   const ear=useRef<Ear|null>(null)
   const spokenLang=useRef('en-IN')
   const timer=useRef<number|undefined>(undefined)
   const done=useRef(false)
-  // Set when storage refused a save, so this tab holds the only copy.
-  const unsaved=useRef(false)
-  // Set while new words or tags wait for the next save.
-  const fresh=useRef(false)
+  // While publishing, this tab keeps showing what it sent.
+  const sending=useRef(false)
   const [text,setText]=useState('')
   const [ready,setReady]=useState(false)
   const [tags,setTags]=useState<string[]>([])
+  const [others,setOthers]=useState<Version[]>([])
   const [supported,setSupported]=useState(false)
   const [listening,setListening]=useState(false)
   const [partial,setPartial]=useState('')
@@ -57,12 +51,16 @@ function Writer({user}:{user:User}){
   const count=[...text.trim()].length
   function save(){
     clearTimeout(timer.current)
-    if(done.current)return
-    try {
-      if(!draft.current.body && !draft.current.keystroke_log.length && !draft.current.tags?.length)localStorage.removeItem(key)
-      else localStorage.setItem(key,JSON.stringify(draft.current))
-      unsaved.current=fresh.current=false;setStorageError(false)
-    } catch {unsaved.current=true;setStorageError(true)}
+    if(done.current || (sending.current && !shared.dirty))return
+    show(shared.save())
+  }
+  function show(news:News){
+    const d=shared.draft
+    setText(d.body);setTags(d.tags??[]);setOthers(d.others??[]);setStorageError(shared.failed)
+    if(news.both)setMessage('this draft was changed in two tabs at once. both versions are kept.')
+    else if(news.dropped)setMessage('only 3 tags fit. left out: '+news.dropped.map(t=>tagNames[t]).join(', '))
+    else if(news.kept)setMessage('an earlier version of this draft was published or cleared in another tab. your newer words are kept.')
+    else if(news.cleared)setMessage('this draft was published or cleared in another tab')
   }
   function schedule(){
     clearTimeout(timer.current)
@@ -70,32 +68,17 @@ function Writer({user}:{user:User}){
   }
   function reject(e:{preventDefault():void}){
     e.preventDefault()
-    record(draft.current,'p');schedule()
+    record(shared.draft,'p');shared.mark();schedule()
     setMessage('pasting is off here. type it out or use dictate.')
   }
   useEffect(()=>{
     const el=area.current!
-    // Every tab shares one saved draft. Take it over instead of overwriting it.
-    function adopt(){
-      try{
-        const d=JSON.parse(localStorage.getItem(key)||'null')
-        const valid=d && typeof d.body==='string' && Array.isArray(d.keystroke_log)
-        draft.current=valid?d:empty()
-        draft.current.tags=cleanTags(draft.current.tags??draft.current.tag)
-        delete draft.current.tag
-        setText(draft.current.body);setTags(draft.current.tags)
-        return draft.current.body
-      }catch{setStorageError(true);return ''}
-    }
-    setRestored(!!adopt())
-    function shared(e:StorageEvent){
-      if(e.key!==key || done.current || recognition.current || unsaved.current)return
-      // Words typed a moment ago are newer than a draft that was just published elsewhere.
-      if(e.newValue===null && fresh.current){save();return}
-      clearTimeout(timer.current);fresh.current=false
-      const before=draft.current.body
-      if(before && !adopt())setMessage('this draft was published or cleared in another tab')
-      else adopt()
+    show(shared.sync())
+    setRestored(!!shared.draft.body)
+    // Another tab wrote or cleared the draft. Dictation and publishing catch up when they end.
+    function changed(e:StorageEvent){
+      if((e.key!==shared.key && e.key!==shared.done) || done.current || recognition.current || sending.current)return
+      show(e.key===shared.key?shared.receive(e.newValue):shared.sync())
     }
     setSupported(!!engine() && window.isSecureContext)
     setReady(true)
@@ -112,19 +95,19 @@ function Writer({user}:{user:User}){
       api<{user:User|null}>('/auth/me').then(r=>{if(here)setSwitched(!!r.user && r.user.id!==user.id)}).catch(()=>{})
     }
     function lost(){
-      if(!away){away=true;record(draft.current,'f')}
+      if(!away){away=true;record(shared.draft,'f')}
       save()
     }
     function back(){
       if(!away)return
       away=false
-      if(!recognition.current && !done.current && !unsaved.current)adopt()
-      record(draft.current,'g');schedule()
+      if(!recognition.current && !done.current && !sending.current)show(shared.sync())
+      record(shared.draft,'g');schedule()
       whoAmI()
     }
     // Leaving already saved this tab. A later save could undo work from another one.
     function hide(){
-      if(ear.current)settle(ear.current,draft.current,spokenLang.current)
+      if(ear.current){shared.touch();settle(ear.current,shared.draft,spokenLang.current)}
       if(!away || ear.current)save()
     }
     function visibility(){if(document.hidden)lost();else if(document.hasFocus())back()}
@@ -132,7 +115,7 @@ function Writer({user}:{user:User}){
     window.addEventListener('blur',lost)
     window.addEventListener('focus',back)
     window.addEventListener('pagehide',hide)
-    window.addEventListener('storage',shared)
+    window.addEventListener('storage',changed)
     document.addEventListener('visibilitychange',visibility)
     return ()=>{
       here=false
@@ -144,22 +127,22 @@ function Writer({user}:{user:User}){
       window.removeEventListener('blur',lost)
       window.removeEventListener('focus',back)
       window.removeEventListener('pagehide',hide)
-      window.removeEventListener('storage',shared)
+      window.removeEventListener('storage',changed)
       document.removeEventListener('visibilitychange',visibility)
     }
-  },[key])
+  },[shared])
 
   function change(e:React.ChangeEvent<HTMLTextAreaElement>){
     const input=e.nativeEvent as InputEvent
     const el=e.currentTarget
-    const d=draft.current
+    const d=shared.draft
     if(blocked.test(input.inputType)){el.value=d.body;reject(e);return}
     const next=el.value
     if([...next].length>5000){el.value=d.body;setMessage('5,000 characters is the limit');return}
     if(pasted(d.body,next,input.inputType)){el.value=d.body;reject(e);return}
     setMessage('')
+    shared.touch()
     edit(d,next,input.inputType)
-    fresh.current=true
     setText(next);schedule()
   }
   function mic(){
@@ -181,7 +164,8 @@ function Writer({user}:{user:User}){
       let pending='',all=''
       const before=committed
       for(let i=committed;i<e.results.length;i++)all+=' '+e.results[i][0].transcript
-      hear(heard,draft.current,all)
+      shared.touch()
+      hear(heard,shared.draft,all)
       lastWords=Date.now();failures=0
       for(let i=committed;i<e.results.length;i++){
         const result=e.results[i]
@@ -189,18 +173,19 @@ function Writer({user}:{user:User}){
         if(!result.isFinal){pending+=' '+words;continue}
         committed=i+1
         if(!words)continue
-        const d=draft.current
+        const d=shared.draft
+        shared.touch()
         if(!write(heard,d,words,lang)){setMessage('the last phrase won’t fit. shorten your draft.');r.stop();break}
-        setText(d.body);save()
+        save()
         requestAnimationFrame(()=>{if(area.current)area.current.scrollTop=area.current.scrollHeight})
       }
       if(committed>before)align(heard,pending)
       setPartial(pending)
     }
     function finish(){
-      settle(heard,draft.current,lang)
+      if(heard.open){shared.touch();settle(heard,shared.draft,lang)}
       ear.current=recognition.current=null
-      setText(draft.current.body);save()
+      save();show(shared.sync())
       setListening(false);setPartial('')
       if(problem)setMessage(problem)
       // Lets the browser underline words to check. Phones would open the keyboard.
@@ -234,22 +219,23 @@ function Writer({user}:{user:User}){
   async function publish(){
     if(busy || listening || count<80 || count>5000)return
     setBusy(true);setMessage('')
-    const {body,keystroke_log,used_voice,voice_log=[],tags=[],sent}=draft.current
-    // The same text keeps its ID, so trying again after a lost answer opens the first post.
-    const id=sent?.body===body && sent.tags===tags.join()?sent.id:newId()
-    draft.current.sent={id,body,tags:tags.join()}
-    save()
+    // Exactly what is on screen is sent. The same draft and text always have the same ID, so
+    // trying again after a lost answer, or from another tab, opens the first post.
+    const {body,keystroke_log,used_voice,voice_log=[],tags=[]}=shared.draft
+    const sent=shared.sending()
+    if(shared.dirty)save()
+    sending.current=true
     try{
-      const post=await api<{id:string}>('/posts','POST',{submission_id:id,body,keystroke_log,used_voice,tags,...(used_voice?{voice_log}:{})})
+      const post=await api<{id:string}>('/posts','POST',{submission_id:sent.id,body,keystroke_log,used_voice,tags,...(used_voice?{voice_log}:{})})
       done.current=true
       // Another tab may have added to the draft meanwhile. Clear only what was published.
-      try{
-        const now=JSON.parse(localStorage.getItem(key)??'null')
-        if(!now || (now.body===body && (now.tags??[]).join()===tags.join()))localStorage.removeItem(key)
-      }catch{}
+      shared.published(sent)
       location.replace('/post/'+post.id)
     }catch(e){
+      sending.current=false
       setBusy(false)
+      // Catches up with what other tabs did meanwhile.
+      show(shared.sync())
       if((e as {status:number}).status===401)signIn({kind:'resume',id:user.id})
       else if((e as {code?:string}).code==='other_account'){setSwitched(true);signIn({kind:'resume',id:user.id,switched:true})}
       else setMessage((e as Error).message)
@@ -273,8 +259,13 @@ function Writer({user}:{user:User}){
         </select>
         <small>{count} / 5000</small>
       </div>
-      <TagPicker value={tags} disabled={busy || !ready} onChange={next=>{draft.current.tags=next;fresh.current=true;setTags(next);schedule()}}/>
+      <TagPicker value={tags} disabled={busy || !ready} onChange={next=>{shared.setTags(next);setTags(next);schedule()}}/>
       {listening && <p aria-live="polite">{partial || 'listening… take your time, pauses are fine.'}</p>}
+      {others.map((v,i)=><section key={i+v.body} className="versions"><h2>Another version of this draft</h2>
+        <p>It was changed in two tabs at once. Your text above and this version are both saved.</p>
+        <blockquote dir="auto">{v.body}</blockquote>{!!v.tags.length && <p>Tags: {v.tags.map(t=>tagNames[t]??t).join(', ')}</p>}
+        <div className="row"><button disabled={busy || listening} onClick={()=>{shared.choose(i);save();setMessage('')}}>Use this version</button>
+          <button disabled={busy || listening} onClick={()=>{if(window.confirm('Delete this version? You can’t undo this.')){shared.discard(i);save();setMessage('')}}}>Delete this version</button></div></section>)}
       <p className="feedback" role="status">{message || (count<80?(80-count)+' more characters to publish':'ready to publish')}</p>
       <div className="row publish">
         <small>{storageError?'local saving unavailable':restored?'draft restored on this device':'draft saves on this device'}</small>

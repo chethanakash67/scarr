@@ -132,7 +132,7 @@ export function LeaveScarr({account,onBack}:{account:Settings,onBack:()=>void}){
     setBusy(true);setError('')
     try{
       await api('/me','DELETE',{username:typed,password})
-      try{localStorage.removeItem('longhand:v1:'+user.id)}catch{}
+      try{for(const name of ['v1','published'])localStorage.removeItem('longhand:'+name+':'+user.id)}catch{}
       location.replace('/')
     }catch(e){setError((e as Error).message);setBusy(false)}
   }

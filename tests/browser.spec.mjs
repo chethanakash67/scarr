@@ -1534,3 +1534,202 @@ test('shared posts and search engines get real details',async({request})=>{
   expect(xml).toContain('/u/seo_'+tag+'</loc>')
   expect(xml).not.toContain('lastmod')
 })
+
+// Two tabs share a draft. The second one's autosave only runs when the test says so, which makes
+// the moments around publishing repeatable. The server is stubbed here: other tests use the real one.
+const raceRuns=Number(process.env.RACE_RUNS||4)
+async function twoTabs(page){
+  const context=page.context(),other=await context.newPage()
+  await other.addInitScript(()=>{
+    const real=window.setTimeout,held=new Map();let n=1e6
+    window.setTimeout=(f,ms,...a)=>{if(ms!==250)return real(f,ms,...a);held.set(++n,f);return n}
+    const clear=window.clearTimeout
+    window.clearTimeout=id=>{held.delete(id);clear(id)}
+    window.autosave=()=>{const all=[...held.values()];held.clear();all.forEach(f=>f());return all.length}
+  })
+  return other
+}
+const stored=page=>page.evaluate(()=>Object.entries(localStorage).find(([k])=>k.startsWith('longhand:v1'))?.[1]??'')
+for(const moment of ['before publishing starts','while the answer is awaited','saved just before the draft is cleared','as the draft is cleared']){
+  test('newer words survive another tab publishing: typed '+moment,async({page})=>{
+    test.setTimeout(170000)
+    await member(page,'race_'+randomUUID().slice(0,8))
+    const other=await twoTabs(page)
+    let answer
+    const ids=[]
+    await page.route('**/api/posts',async route=>{
+      ids.push(route.request().postDataJSON().submission_id)
+      await new Promise(r=>{answer=r})
+      await route.fulfill({status:201,json:{id:randomUUID(),score:0}})
+    })
+    await page.route('**/post/*',route=>route.fulfill({contentType:'text/html',body:'published'}))
+    const lost=[]
+    // Every second run starts clean. In the others the second tab still holds the last run's words,
+    // which become a second version of the draft. They must not push aside what is typed now.
+    for(let run=0;run<raceRuns;run++){
+      const token=' newer'+run+'x'+randomUUID().slice(0,5)
+      if(run%2)await other.goto('about:blank')
+      await page.goto(base+'/write')
+      await page.evaluate(()=>localStorage.clear())
+      await page.reload()
+      await field(page).fill('Shared words '+run+' of a story both tabs know. ')
+      for(let i=0;i<2;i++){await field(page).press('End');await field(page).pressSequentially(' and we walked on together for a while')}
+      await expect.poll(()=>stored(page)).toContain('for a while and we walked on together for a while')
+      await other.goto(base+'/write')
+      const shared=await field(page).inputValue()
+      await expect(field(other)).toHaveValue(shared)
+      await field(other).press('Control+End')
+      const type=()=>field(other).pressSequentially(token)
+      const publish=async()=>{answer=undefined;await page.getByRole('button',{name:'publish'}).click();await expect.poll(()=>!!answer,{intervals:[10]}).toBe(true)}
+      if(moment.startsWith('before')){await type();await publish();answer()}
+      else if(moment.startsWith('while')){await publish();await type();answer()}
+      else if(moment.startsWith('saved')){await publish();await type();await other.evaluate(()=>window.autosave());answer()}
+      else{await publish();await Promise.all([type(),(async()=>{await page.waitForTimeout(run*3%40);answer()})()])}
+      await page.waitForURL('**/post/*')
+      await other.waitForTimeout(30)
+      // Leaving and returning compares the tab with storage again.
+      if(run%4>1)await other.evaluate(()=>{for(const e of ['blur','focus'])window.dispatchEvent(new Event(e))})
+      const seen=await field(other).inputValue()
+      await other.evaluate(()=>window.autosave())
+      await other.reload()
+      await expect(field(other)).toBeEditable()
+      const after=await field(other).inputValue()
+      if(!seen.includes(token.trim()) || !after.includes(token.trim()))lost.push(run)
+    }
+    console.log(moment+': '+raceRuns+' runs, '+lost.length+' lost')
+    expect(lost).toEqual([])
+    expect(new Set(ids).size).toBe(raceRuns)
+  })
+}
+
+// Answers publishing without the server, whose limit on posts other tests need.
+async function pretend(page,{wait,fail=0}={}){
+  const sent=[]
+  await page.route('**/api/posts',async route=>{
+    sent.push(route.request().postDataJSON())
+    if(wait)await wait
+    if(sent.length<=fail)await route.fulfill({status:500,json:{error:'something went wrong. try again.'}})
+    else await route.fulfill({status:201,json:{id:randomUUID(),score:0}})
+  })
+  await page.route('**/post/*',route=>route.fulfill({contentType:'text/html',body:'published'}))
+  return sent
+}
+const line='We waited at the bus stop until the rain stopped, and nobody said a word about the exam results.'
+
+test('three tabs follow one draft, and an unchanged one clears everywhere after a retry',async({page})=>{
+  await member(page,'three_'+randomUUID().slice(0,8))
+  const tabs=[page,await page.context().newPage(),await page.context().newPage()]
+  for(const t of tabs)await t.goto(base+'/write')
+  await field(tabs[0]).pressSequentially(line)
+  for(const [i,t] of tabs.entries()){
+    await expect(field(t)).toHaveValue(new RegExp('^'+line))
+    await field(t).press('Control+End');await field(t).pressSequentially(' t'+i)
+    for(const u of tabs)await expect(field(u)).toHaveValue(new RegExp(' t'+i+'$'))
+  }
+  await tabs[1].getByRole('button',{name:'+ Add tag'}).click()
+  await tabs[1].getByRole('button',{name:'Travel',exact:true}).click()
+  for(const t of tabs)await expect(t.locator('.chosenTag')).toHaveText(['Travel'])
+  await expect(page.locator('.versions')).toHaveCount(0)
+  const sent=await pretend(tabs[2],{fail:1}),publish=tabs[2].getByRole('button',{name:'publish'})
+  await publish.click()
+  await expect(tabs[2].locator('.feedback')).toContainText('try again')
+  for(const t of tabs)await expect(field(t)).toHaveValue(line+' t0 t1 t2')
+  await publish.click()
+  await tabs[2].waitForURL('**/post/*')
+  expect(sent[1].submission_id).toBe(sent[0].submission_id)
+  for(const t of tabs.slice(0,2)){
+    await expect(field(t)).toHaveValue('')
+    await expect(t.locator('.chosenTag')).toHaveCount(0)
+    await expect(t.locator('.feedback')).toContainText('another tab')
+    await t.reload();await expect(field(t)).toHaveValue('')
+  }
+  expect(await stored(page)).toBe('')
+})
+
+test('texts and tags changed in two tabs at once are both kept and can be swapped',async({page})=>{
+  await member(page,'both_'+randomUUID().slice(0,8))
+  await page.goto(base+'/write')
+  await field(page).pressSequentially(line)
+  await expect.poll(()=>stored(page)).toContain('exam results.')
+  const other=await twoTabs(page)
+  await other.goto(base+'/write')
+  await expect(field(other)).toHaveValue(line)
+  // The second tab has unsaved changes while the first one saves its own.
+  await field(other).press('Control+End');await field(other).pressSequentially(' Second tab.')
+  await other.getByRole('button',{name:'+ Add tag'}).click()
+  await other.getByRole('button',{name:'Food',exact:true}).click()
+  await page.bringToFront()
+  await field(page).press('Control+End')
+  await other.evaluate(()=>{window.dispatchEvent=()=>true})
+  await page.evaluate(()=>{const t=document.querySelector('.writer textarea');t.focus()})
+  await field(page).pressSequentially(' First tab.')
+  await page.getByRole('button',{name:'+ Add tag'}).click()
+  await page.getByRole('button',{name:'Travel',exact:true}).click()
+  await expect.poll(()=>stored(page)).toMatch(/First tab\./)
+  await other.evaluate(()=>window.autosave())
+  for(const t of [page,other]){
+    await expect(t.locator('.versions')).toHaveCount(1)
+    await expect(t.locator('.chosenTag')).toHaveText(['Food','Travel'])
+  }
+  const main=await field(page).inputValue(),aside=await page.locator('.versions blockquote').innerText()
+  expect([main,aside].sort()).toEqual([line+' First tab.',line+' Second tab.'])
+  await expect(field(other)).toHaveValue(main)
+  await page.setViewportSize({width:320,height:760})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  await page.locator('.versions').scrollIntoViewIfNeeded()
+  await page.screenshot({path:'test-results/two-versions-320.png'})
+  await page.reload()
+  await page.getByRole('button',{name:'Use this version'}).click()
+  await expect(field(page)).toHaveValue(aside)
+  await expect(field(other)).toHaveValue(aside)
+  // Publishing one version leaves the other as the draft.
+  await pretend(page)
+  await page.getByRole('button',{name:'publish'}).click()
+  await page.waitForURL('**/post/*')
+  await expect(field(other)).toHaveValue(main)
+  await expect(other.locator('.versions')).toHaveCount(0)
+})
+
+test('a refresh while publishing neither loses the draft nor posts it twice',async({page})=>{
+  const id=await member(page,'fresh_'+randomUUID().slice(0,8))
+  await page.goto(base+'/write')
+  await field(page).pressSequentially(line)
+  let reached
+  const saved=new Promise(r=>{reached=r}),ids=[]
+  await page.route('**/api/posts',async route=>{
+    ids.push(route.request().postDataJSON().submission_id)
+    if(ids.length===1){await route.fetch();reached();return}
+    await route.continue()
+  })
+  await page.getByRole('button',{name:'publish'}).click()
+  await saved
+  await page.reload()
+  await expect(field(page)).toHaveValue(line)
+  await page.getByRole('button',{name:'publish'}).click()
+  await expect(page).toHaveURL(/\/post\//)
+  expect(ids[1]).toBe(ids[0])
+  expect((await postsOf(id)).length).toBe(1)
+  expect(await stored(page)).toBe('')
+})
+
+test('when the browser refuses storage, words stay in the tab and are saved later',async({page})=>{
+  await member(page,'full_'+randomUUID().slice(0,8))
+  await page.goto(base+'/write')
+  await field(page).pressSequentially(line)
+  await expect.poll(()=>stored(page)).toContain('exam results.')
+  const other=await page.context().newPage()
+  await other.goto(base+'/write')
+  await expect(field(other)).toHaveValue(line)
+  await other.evaluate(()=>{const real=Storage.prototype.setItem;window.refuse=true;Storage.prototype.setItem=function(...a){if(window.refuse && this===localStorage)throw new DOMException('full','QuotaExceededError');return real.apply(this,a)}})
+  await field(other).press('Control+End');await field(other).pressSequentially(' Only here.')
+  await expect(other.getByText('local saving unavailable')).toBeVisible()
+  await pretend(page)
+  await page.getByRole('button',{name:'publish'}).click()
+  await page.waitForURL('**/post/*')
+  await expect(field(other)).toHaveValue(line+' Only here.')
+  await other.evaluate(()=>{window.refuse=false})
+  await field(other).pressSequentially(' Saved.')
+  await expect(other.getByText('local saving unavailable')).toHaveCount(0)
+  await other.reload()
+  await expect(field(other)).toHaveValue(line+' Only here. Saved.')
+})

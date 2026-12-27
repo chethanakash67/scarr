@@ -174,9 +174,10 @@ dialog:has(.snapshot){width:min(470px,calc(100vw - 24px))}
 .editPost textarea{font-size:17px;min-height:200px;max-height:45dvh;padding:12px}
 .editPost .row{margin:8px 0}
 .versions{margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:4px}
-.versions h3{margin:0 0 6px;font-size:15px}
+.versions :is(h2,h3){margin:0 0 6px;font-size:15px}
 .versions p{margin:8px 0;font-size:14px}
 .versions blockquote{margin:0;max-height:26dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.writer .versions .row{justify-content:flex-start;flex-wrap:wrap;gap:4px 20px}
 .versions button,.switched button{color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;min-height:40px}
 .problem{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin:10px 0}
 .problem p{margin:0}

@@ -1,9 +1,13 @@
+/** How often each tab changed a draft. */
+export type Clock=Record<string,number>
+/** A whole draft that was set aside because two tabs changed it at the same time. */
+export type Version={did?:string,body:string,tags:string[],keystroke_log:[number,Kind][],used_voice:boolean,voice_log?:[number,number][],at?:number}
 type Kind='c'|'s'|'b'|'d'|'n'|'p'|'f'|'g'
 export type Draft={body:string,keystroke_log:[number,Kind][],used_voice:boolean,last:number,tag?:string,tags?:string[],voice_log?:[number,number][],
   // The last texts that were deleted completely, for undo. `run` is the text before the current deletions.
   cleared?:{text:string,voice:boolean,log:[number,number][]}[],run?:string,
-  // The ID given to exactly this text when it was sent, so trying again cannot publish it twice.
-  sent?:{id:string,body:string,tags:string}}
+  // Kept by shared-draft.ts: which draft this is, who changed it, when, each tag's last change and texts set aside.
+  did?:string,clock?:Clock,at?:number,tagged?:Record<string,[0|1,number]>,others?:Version[]}
 export const empty=():Draft=>({body:'',used_voice:false,keystroke_log:[],last:0})
 export const blocked=/^(insertFromPaste|insertFromDrop|insertFromYank)/
 // Choosing a correction from the browser's spelling menu. A rewritten sentence is not one.
