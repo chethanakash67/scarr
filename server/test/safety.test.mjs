@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {randomUUID} from 'node:crypto'
+import {createHmac,randomUUID} from 'node:crypto'
 import bcrypt from 'bcrypt'
 import {admin,setup} from './support.mjs'
 
@@ -111,11 +111,14 @@ test('reports reach administrators once and close together',()=>setup(async({poo
   assert.deepEqual(list.map(r=>[r.reporter,r.reason]),[[one.name,'copied'],[two.name,'copied'],[two.name,'harassment'],[two.name,'spam']])
   assert.equal(list[2].excerpt,'rude reply')
   assert.ok((await boss.as('/admin/summary')).reports>=4)
-  await one.as('/admin/reports/'+list[0].id+'/close','POST',undefined,403)
-  await boss.as('/admin/reports/'+list[0].id+'/close','POST',undefined,204)
-  await boss.as('/admin/reports/'+list[0].id+'/close','POST',undefined,404)
+  const done={status:'dismissed',reason:'nothing wrong',seen:list.slice(0,2).map(r=>({id:r.id,status:r.status}))}
+  await one.as('/admin/reports/'+list[0].id+'/status','POST',done,403)
+  await boss.as('/admin/reports/'+list[0].id+'/status','POST',{status:'dismissed'},400)
+  await boss.as('/admin/reports/'+list[0].id+'/status','POST',done,204)
+  await boss.as('/admin/reports/'+list[0].id+'/status','POST',done,409)
   assert.deepEqual((await open()).map(r=>r.reason),['harassment','spam'])
-  await boss.as('/posts/'+post,'DELETE',undefined,204)
+  await boss.as('/posts/'+post,'DELETE',undefined,400)
+  await boss.as('/posts/'+post,'DELETE',{reason:'breaks the rules'},204)
   assert.deepEqual((await open()).map(r=>r.reason),['spam'])
 }))
 
@@ -143,6 +146,23 @@ test('members download their data and delete their own account',()=>setup(async(
   assert.equal((await pool.query('SELECT 1 FROM posts WHERE user_id=$1',[me.id])).rowCount,0)
   // The address is free again, and Google-only members have no password to give.
   await add('again',t+'me@example.invalid')
-  await google.as('/me','DELETE',{username:google.name.toUpperCase()},204)
+  // They confirm with a code from their mailbox. Only their own, unused, current code works.
+  const say=(body,status)=>google.as('/me','DELETE',{username:google.name.toUpperCase(),...body},status)
+  assert.equal((await say({},400)).code,'code_needed')
+  const code='123456',plant=async(owner,purpose='delete')=>{
+    const id=randomUUID(),mac=createHmac('sha256',process.env.JWT_SECRET).update(['longhand-email-v1',id,purpose,code].join(':')).digest()
+    await pool.query('DELETE FROM email_challenges WHERE password_user=$1',[owner.id])
+    await pool.query('INSERT INTO email_challenges(id,email,purpose,mac,password_user,password_version) VALUES($1,$2,$3,$4,$5,0)',[id,owner.name+'@example.invalid',purpose,mac,owner.id])
+    return id
+  }
+  const other=await add('other',undefined,null,t+'-other')
+  await say({challenge_id:await plant(other),code},400)
+  await say({challenge_id:await plant(google,'password'),code},400)
+  const mine=await plant(google)
+  await say({challenge_id:mine,code:'000000'},400)
+  // Pressing the button twice deletes one account once.
+  const twice=await Promise.allSettled([1,2].map(()=>say({challenge_id:mine,code},204)))
+  assert.ok(twice.some(r=>r.status==='fulfilled'))
+  assert.equal((await pool.query('SELECT 1 FROM users WHERE id=$1',[other.id])).rowCount,1)
   assert.equal((await pool.query('SELECT 1 FROM users WHERE id=$1',[google.id])).rowCount,0)
 }))

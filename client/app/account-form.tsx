@@ -3,9 +3,10 @@ import {useEffect,useRef,useState,type FormEvent} from 'react'
 import Script from 'next/script'
 import {api,type User,type Profile} from './model'
 import {Modal} from './shell'
+import {PolicyLinks} from './policy-links'
 import {googlePage,type GoogleApi,type Options} from './google-signin'
 
-type Step='login'|'name'|'username'|'signup'|'forgot'|'verify'
+type Step='leaving'|'login'|'name'|'username'|'signup'|'forgot'|'verify'
 type Names={display_name:string,username:string}
 
 function NameQuestion({field,names,change,busy}:{
@@ -24,7 +25,9 @@ function NameQuestion({field,names,change,busy}:{
 
 const validName=(value:string)=>/[^\s\p{Cf}]/u.test(value) && !/\p{Cc}/u.test(value.trim())
 type Challenge={purpose:'login'|'signup'|'reset'|'google',challenge_id:string,choose_name?:boolean}
-type Result={needs_profile:true}|Challenge|{user:User}|{reset:true}
+/** The right password for an account that is waiting to be deleted. */
+type Leaving={until:string,keep:string}
+type Result={leaving:Leaving}|{needs_profile:true}|Challenge|{user:User}|{reset:true}
 
 function GoogleButton({options,accept,busy}:{options:Options|null,accept:(s:string)=>void,busy:boolean}){
   const box=useRef<HTMLDivElement>(null)
@@ -73,6 +76,7 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
   const credentialRef=useRef('')
   const [names,setNames]=useState<Names>({display_name:setup?.display_name??'',username:''})
   const [code,setCode]=useState('')
+  const [leaving,setLeaving]=useState<Leaving|null>(null)
   const [googleSignup,setGoogleSignup]=useState(false)
   const [error,setError]=useState('')
   // What to offer beside an error: a new password, or a new account.
@@ -119,10 +123,12 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
     if(checking.current)return
     checking.current=true
     setBusy(true);setError('');setOffer(null);setNotice('')
-    let leaving=false
+    let going=false
     try{
       const result=await action()
-      if('needs_profile' in result){
+      if('leaving' in result){
+        setChallenge(null);setLeaving(result.leaving);setStep('leaving')
+      }else if('needs_profile' in result){
         setGoogleSignup(true);setStep('name')
       }else if('user' in result){
         registration.current={}
@@ -130,7 +136,7 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
         // already reloading, and the form must stay busy until it goes.
         try{await complete(result.user)}
         catch(e){if(!resume)retry.current=result.user;throw e}
-        leaving=true;setOpening(true)
+        going=true;setOpening(true)
       }else if('reset' in result){
         setStep('login');setChallenge(null)
         setNotice('password updated. sign in with your new password.')
@@ -149,7 +155,7 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
       if(code==='account_exists'){
         setChallenge(null);setStep('login')
       }
-    }finally{if(!leaving){setBusy(false);checking.current=false}}
+    }finally{if(!going){setBusy(false);checking.current=false}}
   }
   function signInWithGoogle(credential:string,details?:Record<string,FormDataEntryValue>){
     if(busy)return
@@ -171,6 +177,7 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
   function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault()
     if(retry.current){void run(async()=>({user:retry.current!}));return}
+    if(step==='leaving'){void run(()=>api<Result>('/auth/keep','POST',{keep:leaving!.keep}));return}
     const values=Object.fromEntries(new FormData(e.currentTarget))
     if(step==='name'){
       if(!validName(names.display_name)){setError('Enter your name.');return}
@@ -180,9 +187,8 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
     if(step==='username'){
       setError('')
       if(setup){
-        const {headline,about,location:place,website,theme}=setup
         void run(async()=>{
-          await api('/me/profile','PATCH',{...names,headline,about,location:place,website,theme})
+          await api('/me/profile','PATCH',names)
           return {user:{id:setup.id,...names}}
         })
       }else if(challenge)setStep('verify')
@@ -205,9 +211,9 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
   const back=step==='username'?'name':step==='signup'?'username':null
   const reset=challenge?.purpose==='reset'
   const creating=challenge?.purpose==='signup'
-  const title=step==='name'?'What’s your name?':step==='username'?'Choose a username':step==='login'?'sign in':step==='signup'?'create an account':step==='forgot'?'change your password':
+  const title=step==='leaving'?'Do you want to stay?':step==='name'?'What’s your name?':step==='username'?'Choose a username':step==='login'?'sign in':step==='signup'?'create an account':step==='forgot'?'change your password':
     reset?'reset password':'check your email'
-  const button=step==='name'?'Continue':step==='username'?(setup?'Finish':googleSignup && !challenge?'Email me a code':'Continue'):step==='login'?'sign in':step!=='verify'?'email me a code':reset?'reset password':creating?'verify and sign up':'verify and continue'
+  const button=step==='leaving'?'Keep my account':step==='name'?'Continue':step==='username'?(setup?'Finish':googleSignup && !challenge?'Email me a code':'Continue'):step==='login'?'sign in':step!=='verify'?'email me a code':reset?'reset password':creating?'verify and sign up':'verify and continue'
   const unavailable=options && !options.email_ready && (step==='forgot'||step==='signup')
   // People leave to fetch the code. A stray click must not discard the form.
   return <Modal title={title} keepOpen={step==='verify'} close={setup?undefined:()=>{if(!busy)retry.current?location.reload():close()}}>
@@ -219,6 +225,8 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
         {offer && <button type="button" disabled={busy} onClick={()=>go(offer==='password'?'forgot':'name')}>{offer==='password'?'Change password':'Sign up'}</button>}</div>}
       {step==='forgot' && <p>Enter your account email. We’ll send a six-digit code so you can choose a new password. This also adds one if you signed up with Google.</p>}
 
+      {step==='leaving' && <><p>You asked us to delete your account. It will be gone on <b>{new Date(leaving!.until).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'})}</b>, with everything you wrote.</p>
+        <p>If you keep it, your profile, stories and comments come back as they were.</p></>}
       {step==='verify' && <p className="codeInfo">{challenge?.purpose!=='google'?'Enter the six-digit code sent to ':'Enter the six-digit code sent to the email on your Google account'}
         {challenge?.purpose!=='google' && <strong>{email}</strong>}. The code expires in 10 minutes.</p>}
       {step==='signup' && <p>We’ll email you a six-digit code to confirm this address and finish creating your account.</p>}
@@ -226,7 +234,7 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
       {notice && <p role="status">{notice}</p>}
       <form key={step} ref={form} onSubmit={submit}>
         {!retry.current && <>
-          {!picking && step!=='verify' && <label>email<input name="email" type="email" value={email} onChange={e=>setEmail(e.target.value)}
+          {!picking && step!=='verify' && step!=='leaving' && <label>email<input name="email" type="email" value={email} onChange={e=>setEmail(e.target.value)}
             autoComplete="email" maxLength={254} required readOnly={busy}/></label>}
           {step==='login' && <>
             <label>password<input type="password" name="password" minLength={8} maxLength={72} autoComplete="current-password" required readOnly={busy}/></label>
@@ -249,10 +257,11 @@ export function AccountForm({signup,resume,hint,complete,close,setup}:{
         {step==='verify' && !reset && !creating && <p>Need a new code? {seconds?'Sign in again in '+seconds+'s.':'Sign in again to request one.'}</p>}
         {!retry.current && back && <button type="button" disabled={busy} className="switch"
           onClick={()=>{setError('');setStep(back)}}>Back</button>}
-        {setup?<button type="button" disabled={busy} className="switch" onClick={close}>Sign out</button>:
+        {step==='leaving' && !retry.current?<button type="button" disabled={busy} className="switch" onClick={close}>Leave it to be deleted</button>:setup?<button type="button" disabled={busy} className="switch" onClick={close}>Sign out</button>:
           !retry.current && !back && !(resume && step==='login') && <button type="button" disabled={busy} className="switch"
             onClick={()=>go(step==='login'?'name':'login')}>{step==='login'?'new here? sign up':main?'already a member? sign in':'back to sign in'}</button>}
       </form>
+      {(step==='signup' || main) && !retry.current && <PolicyLinks newTab/>}
     </div>
   </Modal>
 }

@@ -3,7 +3,7 @@
   "engines": {"node": ">=22.14"},
   "scripts": {
     "dev": "tsx watch src/index.ts", "build": "tsc", "start": "node dist/index.js",
-    "test": "tsx --test test/scoring.test.ts test/voice.test.ts test/edits.test.ts", "test:api": "node --test --test-concurrency=1 test/api.test.mjs test/profiles.test.mjs test/safety.test.mjs test/notifications.test.mjs test/replies.test.mjs test/edits.test.mjs test/conflicts.test.mjs",
+    "test": "tsx --test test/scoring.test.ts test/voice.test.ts test/edits.test.ts", "test:api": "node --test --test-concurrency=1 test/api.test.mjs test/profiles.test.mjs test/safety.test.mjs test/notifications.test.mjs test/replies.test.mjs test/edits.test.mjs test/conflicts.test.mjs test/connections.test.mjs test/search.test.mjs test/anonymous.test.mjs test/leaving.test.mjs test/retries.test.mjs test/stale.test.mjs",
     "test:identity": "node --test test/identity.test.mjs",
     "migrate": "tsx src/migrate.ts"
   },

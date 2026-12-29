@@ -77,24 +77,24 @@ test('closing an old report leaves a newer complaint open',()=>setup(async({pool
   const boss=await add('boss',admin()),bad=await add('bad'),one=await add('one'),two=await add('two')
   const post=await story(bad,'x'.repeat(90)),about={kind:'post',id:post,reason:'spam'}
   const open=async()=>{const r=await boss.as('/admin/reports');return {...r,mine:r.reports.filter(x=>x.username===bad.name)}}
-  const close=(id,as_of,status=204)=>boss.as('/admin/reports/'+id+'/close','POST',as_of?{as_of}:undefined,status)
+  const close=({mine},status=204)=>boss.as('/admin/reports/'+mine[0].id+'/status','POST',{status:'resolved',reason:'looked at it',seen:mine.map(r=>({id:r.id,status:r.status}))},status)
   await one.as('/reports','POST',about,204)
   const stale=await open()
-  await close(stale.mine[0].id,stale.as_of)
+  await close(stale)
   await one.as('/reports','POST',{...about,reason:'hate'},204)
-  await close(stale.mine[0].id,stale.as_of,404)
+  await close(stale,409)
   assert.deepEqual((await open()).mine.map(r=>r.reason),['hate'])
   // A complaint that arrived after the list was loaded has not been read by anyone yet.
   const seen=await open()
   await new Promise(r=>setTimeout(r,20))
   await two.as('/reports','POST',{...about,reason:'danger'},204)
-  await close(seen.mine[0].id,seen.as_of)
+  await close(seen)
   assert.deepEqual((await open()).mine.map(r=>r.reason),['danger'])
   // Those in the same list still close together.
   await one.as('/reports','POST',about,204)
   const both=await open()
   assert.equal(both.mine.length,2)
-  await close(both.mine[0].id,both.as_of)
+  await close(both)
   assert.equal((await open()).mine.length,0)
 }))
 

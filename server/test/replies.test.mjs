@@ -142,11 +142,15 @@ test('spoken posts are scored from pauses and fillers and keep the log private',
   assert.ok(made.score>2 && made.score<=5,'score '+made.score)
   const shown=await guest('/posts/'+made.id)
   assert.equal(shown.voice_log,undefined)
-  assert.deepEqual([shown.score,shown.made,shown.score_breakdown],[made.score,'spoken',undefined])
+  assert.deepEqual([shown.score,shown.made,shown.score_breakdown],[null,'spoken',undefined])
+  assert.equal((await ann.as('/posts/'+made.id)).score,made.score)
+  assert.equal((await ann.as('/users/'+ann.name)).user.average_score,made.score)
+  assert.equal((await guest('/users/'+ann.name)).user.average_score,null)
   assert.deepEqual((await pool.query('SELECT voice_log FROM posts WHERE id=$1',[made.id])).rows[0].voice_log,voice_log)
-  // A draft started before this update still publishes, without a voice score.
+  // Without a voice log there is nothing to judge. That is said, and does not count as zero.
   const old=await send({})
-  assert.deepEqual([old.score,(await guest('/posts/'+old.id)).made],[0,'both'])
+  assert.deepEqual([old.score,(await guest('/posts/'+old.id)).made],[null,'both'])
+  assert.equal((await ann.as('/users/'+ann.name)).user.average_score,made.score)
   await send({voice_log:[[-1,2]]},400)
   await send({voice_log:[[5,'words']]},400)
   // A voice log cannot stand in for typing history on a post that claims to be typed.

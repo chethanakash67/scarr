@@ -1,6 +1,7 @@
+import {between,total,variation} from './scoring.ts'
+
 /** Milliseconds since the previous words were heard, and how many new words arrived. */
 export type Heard=[number,number]
-export type VoiceBreakdown={pauses:number,fillers:number,rhythm:number,pace:number,share:number}
 
 // Chrome delivers words in bursts, so shorter gaps say nothing about the speaker.
 export const thinking=900
@@ -25,8 +26,12 @@ export function hesitations(text:string){
   return total
 }
 
-/** Scores a spoken draft. Thinking pauses, fillers, uneven rhythm and a natural pace add points. */
-export function scoreVoice(log:readonly Heard[],body:string):Omit<VoiceBreakdown,'share'>|null{
+export type Speaking={pauses:number,rhythm:number,pace:number,fillers:number}
+/** Fewer recorded words than this say too little about how something was spoken. */
+export const enoughWords=12
+
+/** Scores a spoken draft from its pauses and pace. Fillers can only add: speaking fluently costs nothing. */
+export function scoreVoice(log:readonly Heard[],body:string):{score:number,breakdown:Speaking}|null{
   let words=0,pauses=0,active=0
   const beats:number[]=[]
   for(const [gap,count] of log){
@@ -36,29 +41,17 @@ export function scoreVoice(log:readonly Heard[],body:string):Omit<VoiceBreakdown
     active+=Math.min(gap,2000)
     beats.push(Math.min(gap,5000)/count)
   }
-  if(!words)return null
+  if(words<enoughWords || beats.length<3)return null
   // Very short dictations should not earn everything from one pause.
   const hundreds=Math.max(words,40)/100
-  const mean=beats.reduce((a,b)=>a+b,0)/(beats.length||1)
-  const cv=mean?Math.sqrt(beats.reduce((a,b)=>a+(b-mean)**2,0)/beats.length)/mean:0
   const spoken=log.filter(([gap])=>gap).reduce((sum,[,count])=>sum+count,0)
   const wpm=active?spoken*60000/active:0
-  const pace=!wpm?0:wpm<60?wpm/4:wpm<=210?15:Math.max(0,(270-wpm)/60*15)
-  return {
-    pauses:Math.min(40,pauses/hundreds/4*40),
-    fillers:Math.min(20,hesitations(body)/hundreds/2*20),
-    rhythm:Math.max(0,Math.min(25,(cv-.2)/.4*25)),
-    pace
+  const parts={
+    pauses:between(pauses/hundreds/4),
+    rhythm:between((variation(beats)-.2)/.4),
+    // Slow speech is fine. Only a pace beyond speech is not.
+    pace:between((330-wpm)/60),
+    fillers:between(hesitations(body)/hundreds/2)
   }
-}
-
-/** Combines both scores by how much of the text was spoken. */
-export function scoreEntry<T extends object>(typing:{score:number,breakdown:T},typed:number,log:readonly Heard[],body:string){
-  const voice=scoreVoice(log,body)
-  if(!voice)return typing
-  const words=log.reduce((sum,[,count])=>sum+count,0)
-  const share=words/(words+typed/6)
-  const spoken=Object.values(voice).reduce((a,b)=>a+b,0)
-  return {score:Math.min(100,Math.max(0,Math.round((typing.score*(1-share)+spoken*share)*100)/100)),
-    breakdown:{...typing.breakdown,voice:{...voice,share:Math.round(share*100)/100}}}
+  return {score:total(.5*parts.pauses+.35*parts.rhythm+.15*parts.pace,parts.fillers,0),breakdown:parts}
 }

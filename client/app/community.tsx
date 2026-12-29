@@ -8,8 +8,10 @@ import {Icon,Modal,useSession} from './shell'
 import {Cover,Glyph} from './profile-art'
 import {ProfileSettings} from './profile-editor'
 import {AdminPanel} from './admin'
-import {MemberSafety,Unblock} from './safety'
+import {MemberMenu,Unblock} from './safety'
 import {Snapshot} from './snapshot'
+import {PolicyLinks} from './policy-links'
+import {policies} from './policy-list'
 
 export function Initial({name,id,version}:{name:string,id?:string,version?:string|null}){
   const image=version && id?'/api/avatars/'+id+'/'+version:null
@@ -79,15 +81,16 @@ function Network({handle,kind,close}:{handle:string,kind:ListKind,close:()=>void
 
 export function DeleteAccount({person,close,done}:{person:User,close:()=>void,done?:()=>void}){
   const [confirmation,setConfirmation]=useState('')
+  const [reason,setReason]=useState('')
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const {user}=useSession()
   async function remove(e:FormEvent){
     e.preventDefault()
     if(busy || confirmation!==person.username)return
-    setBusy(true)
+    setBusy(true);setError('')
     try{
-      await api('/admin/users/'+person.id,'DELETE')
+      await api('/admin/users/'+person.id,'DELETE',{reason:reason.trim()})
       if(done && user?.id!==person.id)done()
       else location.replace('/')
     }catch(e){setError((e as Error).message);setBusy(false)}
@@ -99,8 +102,11 @@ export function DeleteAccount({person,close,done}:{person:User,close:()=>void,do
       <label>Type <b>{person.username}</b> to confirm
         <input autoComplete="off" value={confirmation} onChange={e=>setConfirmation(e.target.value)} required readOnly={busy}/>
       </label>
+      <label>Reason, for the moderation history
+        <textarea rows={2} minLength={3} maxLength={500} value={reason} onChange={e=>setReason(e.target.value)} required readOnly={busy}/>
+      </label>
       {error && <p role="alert">{error}</p>}
-      <button className="primary" disabled={busy || confirmation!==person.username}>{busy?'deleting...':'delete account permanently'}</button>
+      <button className="primary danger" disabled={busy || confirmation!==person.username || reason.trim().length<3}>{busy?'deleting...':'delete account permanently'}</button>
       <button type="button" disabled={busy} onClick={close}>cancel</button>
     </form>
   </Modal>
@@ -164,6 +170,7 @@ export function ProfileCard({profile,side=false,onEdit,onPosts}:{profile:Profile
             <button onClick={()=>setDialog('snapshot')}><Glyph name="camera"/>Snapshot</button></>:
             p.blocked_by_me?<Unblock person={p} done={()=>location.reload()}/>:<><Follow person={p}/><Appreciate p={p}/></>}
           <button aria-label="Share profile" title="Share profile" onClick={share}><Icon name="link"/>{copied?'Copied':'Share'}</button>
+          {!own && <MemberMenu person={p} remove={()=>setDeleting(true)}/>}
         </div>
       </div>
       <div className="nameLine"><h1 dir="auto">{p.display_name||'@'+p.username}</h1>
@@ -176,9 +183,8 @@ export function ProfileCard({profile,side=false,onEdit,onPosts}:{profile:Profile
         {p.website && <a href={p.website} target="_blank" rel="nofollow noopener noreferrer"><Icon name="link"/>{p.website.replace(/^https?:\/\//i,'')}</a>}
         {p.birthday && <span><Glyph name="cake"/>{p.birthday}</span>}
         <span><Glyph name="date"/>Joined {joined}</span>
-        {p.average_score!==null && <span>{p.average_score.toFixed(2)} / 5 avg. score</span>}
+        {p.average_score!==null && <span title="Only you can see this">{p.average_score.toFixed(2)} / 5 avg. score · only you</span>}
       </div>
-      {!own && <MemberSafety person={p}/>}
     </>}
     <div className="numbers">
       <Link href={side?path:'#writing'} onClick={onPosts}><b>{p.post_count}</b>posts</Link>
@@ -191,11 +197,10 @@ export function ProfileCard({profile,side=false,onEdit,onPosts}:{profile:Profile
     {dialog==='settings' && <ProfileSettings close={()=>setDialog(null)}/>}
     {dialog==='snapshot' && <Snapshot person={p} close={()=>setDialog(null)}/>}
     {dialog==='admin' && <AdminPanel close={()=>setDialog(null)}/>}
-    {user?.is_admin && <div className="moderation">
-      {(side || own) && <button onClick={()=>setDialog('admin')}>admin · manage accounts <Icon name="arrow"/></button>}
-      {!side && <button className="removeUser" onClick={()=>setDeleting(true)}>delete account</button>}
-      {deleting && <DeleteAccount person={p} close={()=>setDeleting(false)}/>}
+    {user?.is_admin && (side || own) && <div className="moderation">
+      <button onClick={()=>setDialog('admin')}>admin · manage accounts <Icon name="arrow"/></button>
     </div>}
+    {deleting && <DeleteAccount person={p} close={()=>setDeleting(false)}/>}
     {list && <Network key={list} handle={p.username} kind={list} close={()=>setList(null)}/>}
   </section>
 }
@@ -243,12 +248,14 @@ function Writers(){
         <Follow person={p}/>
       </div>)}
     </section>}
-    <section className="panel explain"><h2>in their own words</h2><p>Posts here are typed or spoken, not pasted. The score out of 5 shows how naturally each one was made.</p></section>
+    <section className="panel explain"><h2>in their own words</h2><p>Posts here are typed or spoken, not pasted. Been through the same thing? Say so, and tell your side.</p></section>
+    <PolicyLinks/>
   </aside>
 }
 
 export function Columns({children}:{children:React.ReactNode}){
   const path=usePathname()
+  if(policies.some(([href])=>href===path))return <main className="policyPage">{children}</main>
   if(path==='/write')return <main className="solo">{children}</main>
   if(path.startsWith('/u/'))return <main className="writerPage">{children}</main>
   return <div className="columns">

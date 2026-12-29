@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken'
 import {z} from 'zod'
 import {codeEmail} from './email.js'
 
-export type Purpose='login'|'signup'|'reset'|'google'|'password'
+export type Purpose='login'|'signup'|'reset'|'google'|'password'|'delete'
 export const emailSchema=z.string().trim().toLowerCase().max(254).pipe(z.email())
   .refine(value=>!value.startsWith('+') || !/@(gmail|googlemail)\.com$/.test(value),'check your email address')
 export const emailReady=()=>Boolean(process.env.RESEND_API_KEY && process.env.OTP_FROM)

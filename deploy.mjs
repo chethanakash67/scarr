@@ -38,7 +38,7 @@ process.on('SIGINT',()=>finish(0))
 serve('server','dist/index.js',[],{PORT:api.port,API_HOST:'127.0.0.1',TRUST_LOOPBACK_PROXY:'true'})
 for(let i=0;!closing;i++){
   if(await fetch(new URL('/auth/me',api)).then(r=>r.ok).catch(()=>false))break
-  if(i===120){console.error('The API did not start.');finish(1)}
+  if(i===360){console.error('The API did not start.');finish(1)}
   await sleep(250)
 }
 if(!closing)serve('client','server.mjs',['--production'],{WEB_PORT:port})

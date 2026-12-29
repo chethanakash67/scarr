@@ -221,9 +221,9 @@ const runs=Number(process.env.MODEL_RUNS||400)
 test('no word is lost and nothing is posted twice in '+runs+' random runs',()=>{
   let seed=Number(process.env.MODEL_SEED||20261227)
   const random=n=>{seed=Math.imul(seed^seed>>>15,2246822519)+0x6d2b79f5|0;return ((seed^seed>>>13)>>>0)%n}
-  let posts=0,kept=0,conflicts=0,rounds=0
+  let posts=0,kept=0,conflicts=0,rounds=0,shares=0
   for(let run=0;run<runs;run++){
-    const b=browser(),server=new Map(),words=new Map()
+    const b=browser(),server=new Map(),words=new Map(),allowed=[]
     let n=0
     const tabs=Array.from({length:2+random(3)},()=>b.open()),flying=[]
     const steps=12+random(30)
@@ -233,9 +233,12 @@ test('no word is lost and nothing is posted twice in '+runs+' random runs',()=>{
       switch(random(10)){
         case 0:case 1:case 2:if(!busy){const w='<'+run+'.'+n+++'>';t.type(w);words.set(w,at)}break
         case 3:if(!busy)t.save();break
-        case 9:if(!busy){const topic=Object.keys(topics)[random(4)],detail=topics[topic][random(3)-1];t.tags(random(5)?clean([topic,detail]):[])}break
+        case 9:if(!busy){const topic=Object.keys(topics)[random(4)],detail=topics[topic][random(3)-1];t.tags(random(5)?clean([topic,detail]):[]);if(!random(3)){const key=random(2)?'anonymous':'sharing',on=random(3)?'yes':null;t.shared.pick(key,on);if(key==='sharing' && on)allowed.push(body(t))}}break
         case 4:case 5:t.hear();break
-        case 6:if(!busy && body(t).length){const p=publish(t,server,{answer:random(4)>0});if(random(5))p.arrive();else p.failed=true;flying.push([t,p])}break
+        case 6:if(!busy && body(t).length){const p=publish(t,server,{answer:random(4)>0});
+          // Words are only ever added here, so a text grew out of another one if it starts with it.
+          if(p.sent.picked.sharing?.[0]==='yes'){shares++;assert.ok(allowed.some(text=>p.sent.body.startsWith(text)),'run '+run+' shares a text nobody allowed')}
+          if(random(5))p.arrive();else p.failed=true;flying.push([t,p])}break
         case 7:if(flying.length){const [f,p]=flying.splice(random(flying.length),1)[0];if(p.failed)f.sending=false;else p.finish()}break
         // Messages already on their way are heard before a person can close the tab.
         case 8:if(!busy && random(3)===0){while(t.hear());t.save();if(!t.shared.dirty){t.close();tabs[at]=b.open()}}
@@ -247,11 +250,129 @@ test('no word is lost and nothing is posted twice in '+runs+' random runs',()=>{
     for(const w of words.keys())assert.ok([...saved,...published].some(x=>x.includes(w)),'run '+run+' lost '+w)
     for(const t of tabs)assert.deepEqual(texts(t.shared.draft).filter(Boolean),saved.filter(Boolean),'run '+run+' tabs differ')
     for(const t of tabs)assert.deepEqual(t.shared.draft.tags??[],b.stored()?.tags??[],'run '+run+' tags differ')
+    for(const k of ['anonymous','sharing'])for(const t of tabs)assert.equal(t.shared.draft.picked?.[k]?.[0]??null,b.stored()?.picked?.[k]?.[0]??null,'run '+run+' '+k+' differs')
     assert.deepEqual(clean(b.stored()?.tags),b.stored()?.tags??[],'run '+run+' tags do not fit')
     assert.equal(new Set([...server.values()].map(p=>p.body+p.tags)).size,published.length,'run '+run+' posted twice')
     rounds=Math.max(rounds,b.rounds);posts+=published.length;kept+=saved.filter(Boolean).length?1:0;conflicts+=saved.length>1?1:0
   }
   // Tabs agree after a few messages instead of writing over each other forever.
   assert.ok(rounds<12,'rounds '+rounds)
-  assert.ok(posts>runs/3 && kept>runs/6 && conflicts>runs/30,[posts,kept,conflicts].join())
+  assert.ok(posts>runs/3 && kept>runs/6 && conflicts>runs/30,[posts,kept,conflicts].join());assert.ok(shares>runs/20,'shares '+shares)
+})
+
+test('posting without a name follows the draft to every tab and never makes a second post',()=>{
+  const b=browser(),a=b.open(),c=b.open(),has=t=>t.shared.draft.picked?.anonymous?.[0]??null
+  a.type('nobody knows this yet');a.save();b.settle()
+  const id=a.shared.sending().id
+  a.shared.pick('anonymous','yes');a.shared.pick('sharing','yes');a.save();b.settle()
+  assert.equal(has(c),'yes')
+  // Both choices leave the ID alone, so trying again with another choice finds the first post.
+  assert.equal(c.shared.sending().id,id)
+  c.shared.pick('anonymous',null);assert.equal(c.shared.sending().id,id)
+  assert.equal(b.open().shared.draft.picked.sharing[0],'yes')
+})
+test('swapping to a version set aside never puts a name on an anonymous draft',()=>{
+  const b=browser(),a=b.open(),c=b.open()
+  a.type('one start of a story');c.type('quite another beginning');a.save();c.save();b.settle()
+  assert.equal(a.shared.draft.others.length,1)
+  a.shared.pick('anonymous','yes');a.save()
+  a.shared.choose(0);a.save();b.settle()
+  for(const t of [a,c]){
+    assert.equal(t.shared.draft.picked.anonymous[0],'yes')
+    assert.equal(t.shared.draft.others.length,1)
+  }
+  a.shared.discardAll();b.settle()
+  assert.equal(c.shared.draft.picked?.anonymous?.[0]??null,null)
+})
+
+const allows=d=>(d.picked?.sharing?.[0]??null)==='yes'
+test('sharing is allowed only for the text it was allowed for, in whatever order tabs hear of it',()=>{
+  // Who allowed it, whose text is newer, and who saves first.
+  for(const who of ['a','c'])for(const newer of ['a','c'])for(const first of ['a','c'])for(const same of [true,false]){
+    const b=browser(),a=b.open()
+    if(same){a.type('We left at dawn. ');a.save()}
+    const c=b.open(),tabs={a,c},older=newer==='a'?'c':'a'
+    tabs[older].type('First of the two, a long private story about home.');tabs[newer].type('Second one.')
+    b.wait(5);tabs[who].shared.pick('sharing','yes')
+    const text=body(tabs[who])
+    tabs[first].save();tabs[first==='a'?'c':'a'].save();b.settle()
+    const d=a.open?.shared??a.shared
+    assert.equal(d.draft.others.length,1)
+    const label=[who,newer,first,same].join()
+    for(const t of [a,c,b.open()])assert.equal(allows(t.shared.draft),t.shared.draft.body===text,label)
+    // The version set aside has to be allowed again once it is on screen.
+    a.shared.choose(0);a.save();b.settle()
+    for(const t of [a,c,b.open()]){assert.equal(allows(t.shared.draft),false,label+' swapped');assert.equal(t.shared.draft.others.length,1)}
+    a.shared.choose(0);a.save();b.settle();assert.equal(allows(c.shared.draft),false)
+  }
+})
+test('allowing it late, in a tab that still shows the other text, changes nothing for this one',()=>{
+  for(const news of [true,false]){
+    const b=browser(),a=b.open(),c=b.open()
+    a.type('one text');c.type('quite another, and newer');a.save();c.save()
+    // c wins and says so, but a has not heard of it when its writer ticks the box.
+    while(c.hear());c.save();b.wait(50);a.shared.pick('sharing','yes')
+    if(news)while(a.hear());a.save();b.settle()
+    for(const t of [a,c,b.open()])assert.equal(allows(t.shared.draft) && body(t)!=='one text',false)
+  }
+})
+test('one writer going on with one text keeps their permission, and taking it back always counts',()=>{
+  const b=browser(),a=b.open(),c=b.open()
+  a.type('We left');a.save();b.settle();a.shared.pick('sharing','yes');a.save();a.type(' at dawn');a.save();b.settle()
+  for(const t of [a,c,b.open()])assert.equal(allows(t.shared.draft),true)
+  // Taken back in one tab while the other one types.
+  c.shared.pick('sharing',null);a.type(' and never came back');a.save();c.save();b.settle()
+  for(const t of [a,c,b.open()]){assert.equal(allows(t.shared.draft),false);assert.equal(body(t),'We left at dawn and never came back')}
+  // The other way round for the name: it does not return because of a choice made for another text.
+  const d=browser(),x=d.open(),y=d.open()
+  x.type('nobody may know this, ever');y.type('hello');x.shared.pick('anonymous','yes');d.wait(9);y.shared.pick('anonymous','yes');y.shared.pick('anonymous',null)
+  y.save();x.save();d.settle()
+  for(const t of [x,y])if(body(t).startsWith('nobody'))assert.equal(t.shared.draft.picked.anonymous[0],'yes')
+})
+
+const nameless=t=>(t.shared.draft.picked?.anonymous?.[0]??null)==='yes'
+test('a text stays anonymous through being set aside, also if the box is ticked after that',()=>{
+  for(const first of ['tick','merge']){
+    const b=browser(),a=b.open(),c=b.open()
+    a.type('My own secret story.');a.save();c.type('Quite another text, and newer.')
+    // c has set the first text aside before its writer ticks the box in a.
+    if(first==='merge'){while(c.hear());c.save()}
+    b.wait(5);a.shared.pick('anonymous','yes');a.save();b.settle()
+    assert.equal(body(c),'Quite another text, and newer.')
+    // Putting the name on the text shown now says nothing about the other one.
+    c.shared.pick('anonymous',null);c.save();b.settle();assert.deepEqual([nameless(a),nameless(c)],[false,false])
+    c.shared.choose(0);c.save();b.settle()
+    for(const t of [a,c,b.open()])assert.deepEqual([body(t),nameless(t)],['My own secret story.',true],first)
+    // And here it can be put back on purpose.
+    b.wait(5);c.shared.pick('anonymous',null);c.save();b.settle();assert.deepEqual([nameless(a),nameless(b.open())],[false,false])
+  }
+})
+test('putting the name on one text never cancels a tick made on another, even an older one',()=>{
+  const b=browser(),a=b.open(),c=b.open()
+  a.type('First text.');b.wait(5);c.type('Second text.');c.save();a.shared.pick('anonymous','yes')
+  b.wait(5);c.shared.pick('anonymous','yes');b.wait(5);a.shared.pick('anonymous',null)
+  // a takes over the second text before it hears of the tick there.
+  a.hear();a.save();c.save();b.settle()
+  for(const t of [a,c,b.open()])assert.deepEqual([body(t),nameless(t)],['Second text.',true])
+})
+test('in random runs, no text loses its anonymity unless its writer puts the name on it',()=>{
+  let seed=Number(process.env.MODEL_SEED||38)
+  const random=n=>{seed=Math.imul(seed^seed>>>15,2246822519)+0x6d2b79f5|0;return ((seed^seed>>>13)>>>0)%n}
+  let ticks=0
+  for(let run=0;run<runs;run++){
+    const b=browser(),tabs=[b.open(),b.open(),b.open()],named=[]
+    let n=0
+    for(let i=0;i<22;i++){
+      b.wait(1+random(40))
+      const t=tabs[random(3)],was=body(t),hid=nameless(t),what=random(8)
+      if(what<2)t.type('<'+n+++'>')
+      else if(what<4)t.save()
+      else if(what<6)t.hear()
+      else if(what===6){t.shared.pick('anonymous',hid?null:'yes');if(hid)named.push(was);else ticks++}
+      else if(t.shared.draft.others?.length)t.shared.choose(0)
+      if(what!==6 && hid && was && body(t).startsWith(was))assert.ok(nameless(t) || named.some(x=>x && body(t).startsWith(x)),'run '+run+' named '+body(t))
+    }
+    b.settle();for(const t of tabs)assert.deepEqual([body(t),nameless(t)],[body(tabs[0]),nameless(tabs[0])],'run '+run)
+  }
+  assert.ok(ticks>runs)
 })

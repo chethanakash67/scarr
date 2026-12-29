@@ -101,6 +101,8 @@ async function prepare(){
   if(!existsSync('server/.env'))writeFileSync('server/.env',
     '# longhand-managed-local\nDATABASE_URL=postgresql://longhand:'+config.password+'@127.0.0.1:55432/longhand\nJWT_SECRET='+config.jwt+'\nPORT=4000\nTRUST_LOOPBACK_PROXY=true\nCLIENT_ORIGIN=http://localhost:3000\nRESEND_API_KEY=\nOTP_FROM=\nGOOGLE_CLIENT_ID=\nADMIN_EMAILS=\n',{mode:0o600,flag:'wx'})
 }
+// The policy pages are drafts for you to review. A public site doesn't show them.
+process.env.SCARR_POLICIES??='draft'
 const children=[]
 function serve(folder,entry,params){
   const child=spawn(process.execPath,[entry,...params],{cwd:folder,stdio:'inherit'})
@@ -131,10 +133,10 @@ async function start(){
   ownsCluster=true
   task('server','run','migrate')
   serve('server','dist/index.js',[])
-  for(let i=0;i<60;i++){
+  for(let i=0;i<360;i++){
     if(closing)return
     if(await fetch('http://127.0.0.1:4000/auth/me').then(r=>r.ok).catch(()=>false))break
-    if(i===59)throw Error('API did not start')
+    if(i===359)throw Error('API did not start')
     await sleep(250)
   }
   serve('client','server.mjs',dev?[]:['--production'])

@@ -7,7 +7,7 @@ export const contentType='image/png'
 export const dynamic='force-dynamic'
 const api=process.env.API_ORIGIN||'http://127.0.0.1:4000'
 const shades:Record<string,[string,string]>={clay:['#87381f','#de875b'],forest:['#234e43','#88a87e'],ocean:['#22405c','#71a7bb'],plum:['#533650','#c18d9c']}
-const get=(path:string)=>fetch(api+path,{cache:'no-store',signal:AbortSignal.timeout(6000)})
+const get=(path:string)=>fetch(api+path,{cache:'no-store',signal:AbortSignal.timeout(15000)})
 
 /** The preview that LinkedIn and others show for a profile link. Read as a signed-out visitor. */
 export default async function Image({params}:{params:Promise<{username:string}>}){

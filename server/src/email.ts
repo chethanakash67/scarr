@@ -5,7 +5,8 @@ const actions:Record<Purpose,{title:string,action:string}>={
   signup:{title:'Finish creating your account',action:'finish creating your account'},
   reset:{title:'Reset your password',action:'reset your password'},
   google:{title:'Continue with Google',action:'continue with Google'},
-  password:{title:'Save your new password',action:'save your new password'}
+  password:{title:'Save your new password',action:'save your new password'},
+  delete:{title:'Delete your account',action:'permanently delete your account'}
 }
 const font="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;"
 // Mail apps drop stylesheets, SVG and local images, so this is tables, inline styles and text.

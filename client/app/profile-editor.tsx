@@ -5,6 +5,7 @@ import {Cover,Glyph} from './profile-art'
 import {Modal} from './shell'
 import {TypedField} from './typed-field'
 import {PasswordSettings} from './password-settings'
+import {PolicyLinks} from './policy-links'
 import {BlockedPeople,DownloadData,LeaveScarr} from './safety'
 
 async function cropPhoto(file:File,cover:boolean){
@@ -25,6 +26,14 @@ async function cropPhoto(file:File,cover:boolean){
   }finally{image.close()}
 }
 
+type Words=Record<string,string|null>
+const names:Record<string,string>={display_name:'Name',headline:'Headline',about:'About',location:'Location',website:'Website',theme:'Cover colour',photo:'Photo',cover:'Cover photo',
+  pronouns:'Pronouns',work:'Work',education:'Education',topics:'Topics',languages:'Languages',links:'Links'}
+const plain=['display_name','headline','about','location','website'] as const
+const same=(a:unknown,b:unknown)=>JSON.stringify(a??'')===JSON.stringify(b??'')
+const readable=(key:string,value:unknown)=>key==='photo' || key==='cover'?(value?'a new picture':'removed'):
+  Array.isArray(value)?value.map(v=>typeof v==='string'?v:v.label).join(', ')||'empty':String(value||'')||'empty'
+
 export function EditProfile({person:p,close,focus}:{person:Profile,close:()=>void,focus:'intro'|'about'|'links'}){
   useEffect(()=>{
     if(focus==='intro')return
@@ -40,6 +49,15 @@ export function EditProfile({person:p,close,focus}:{person:Profile,close:()=>voi
   const [photo,setPhoto]=useState<string|null>()
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
+  // What this form started from. Only differences are saved, and the server checks that nobody
+  // changed the same thing meanwhile.
+  const base=useRef<{words:Words,writer:Record<string,unknown>}>({
+    words:{display_name:p.display_name,headline:p.headline,about:p.about,location:p.location,website:p.website,theme:p.theme,photo:p.avatar_version??null,cover:p.cover_version??null} as Words,
+    writer:{...p.writer}
+  })
+  const [newer,setNewer]=useState<[string,unknown][]>([])
+  // The page behind this shows the older profile.
+  const leave=()=>newer.length?location.reload():close()
   const preview=photo?'data:image/jpeg;base64,'+photo:photo===undefined && p.avatar_version?'/api/avatars/'+p.id+'/'+p.avatar_version:null
   async function select(file:File,banner=false){
     setBusy(true);setError('')
@@ -58,13 +76,32 @@ export function EditProfile({person:p,close,focus}:{person:Profile,close:()=>voi
         if(list.length>max || list.some(s=>s.length>36))throw Error('Add up to '+max+' '+key+' with up to 36 characters each.')
         return list
       }
-      const {pronouns,work,education}=values
-      const writer={pronouns,work,education,topics:entries('topics',6),languages:entries('languages',5),links:links.filter(item=>item.label.trim()||item.url.trim())}
-      const saved=await api<{username:string}>('/me/profile','PATCH',{...values,writer,photo,cover,theme})
+      const from=base.current,change:Record<string,unknown>={},was:Record<string,unknown>={}
+      for(const [key,value] of [...plain.map(key=>[key,String(values[key]).trim()] as const),['theme',theme] as const])
+        if(!same(value,from.words[key])){change[key]=value;was[key]=from.words[key]}
+      for(const [key,value] of [['photo',photo],['cover',cover]] as const)
+        if(value!==undefined && (value || from.words[key])){change[key]=value;was[key]=from.words[key]}
+      const writer:Record<string,unknown>={},writerWas:Record<string,unknown>={}
+      for(const [key,value] of Object.entries({pronouns:String(values.pronouns).trim(),work:String(values.work).trim(),education:String(values.education).trim(),
+        topics:entries('topics',6),languages:entries('languages',5),links:links.filter(item=>item.label.trim()||item.url.trim())})){
+        const old=from.writer[key]??(typeof value==='string'?'':[])
+        if(!same(value,old)){writer[key]=value;writerWas[key]=old}
+      }
+      if(Object.keys(writer).length){change.writer=writer;was.writer=writerWas}
+      if(!Object.keys(change).length){leave();return}
+      const saved=await api<{username:string}>('/me/profile','PATCH',{...change,was})
       location.replace('/u/'+saved.username)
-    }catch(e){setBusy(false);setError((e as Error).message)}
+    }catch(e){
+      const {code,latest}=e as {code?:string,latest?:Words & {writer?:Record<string,unknown>}}
+      if(code==='profile_changed' && latest){
+        // Shown first. Saving again after that is the member's own choice.
+        const {writer={},...words}=latest
+        base.current={words:{...base.current.words,...words},writer:{...base.current.writer,...writer}}
+        setNewer(old=>[...old.filter(([key])=>!(key in words) && !(key in writer)),...Object.entries(words),...Object.entries(writer)])
+      }
+      setBusy(false);setError((e as Error).message)}
   }
-  return <Modal title="Edit profile" close={close}>
+  return <Modal title="Edit profile" close={leave}>
     <form className="editProfile editWriter" onSubmit={submit}>
       <Cover theme={theme} url={coverUrl}>
         <span className="portrait" style={preview?{backgroundImage:'url('+preview+')'}:{}}>{!preview && Array.from(name||p.username)[0].toUpperCase()}</span>
@@ -115,7 +152,9 @@ export function EditProfile({person:p,close,focus}:{person:Profile,close:()=>voi
       {links.length<4 && <button className="addLink" type="button" onClick={()=>setLinks([...links,{label:'',url:''}])}>+ Add a link</button>}
       <div className="saveBar">
         {error && <p role="alert">{error}</p>}
-        <button className="primary" disabled={busy}>{busy?'Please wait…':'Save profile'}</button>
+        {!!newer.length && <div className="newerProfile"><p>Saved there:</p><ul>{newer.map(([key,value])=><li key={key} dir="auto"><b>{names[key]??key}:</b> {readable(key,value)}</li>)}</ul>
+          <p>Yours isn’t saved yet. Save again to use yours instead, or close this to keep what was saved.</p></div>}
+        <button className="primary" disabled={busy}>{busy?'Please wait…':newer.length?'Save mine instead':'Save profile'}</button>
       </div>
     </form>
   </Modal>
@@ -142,7 +181,7 @@ export function ProfileSettings({close}:{close:()=>void}){
     setBusy(true);setError('')
     try{
       const chosen={dob:dob||null,show_birthday:!!dob && form.has('show_birthday'),show_replies:form.has('show_replies'),home_feed:form.get('home_feed'),
-        notify_likes:form.has('notify_likes'),notify_comments:form.has('notify_comments'),notify_follows:form.has('notify_follows')}
+        notify_likes:form.has('notify_likes'),notify_comments:form.has('notify_comments'),notify_follows:form.has('notify_follows'),notify_been:form.has('notify_been')}
       const changed=Object.entries(chosen).filter(([key,value])=>value!==first.current![key as keyof Settings])
       if(changed.length)await api('/me/settings','PATCH',Object.fromEntries(changed))
       location.reload()
@@ -178,6 +217,7 @@ export function ProfileSettings({close}:{close:()=>void}){
       <h3>Notifications</h3>
       <label className="check"><input type="checkbox" name="notify_likes" defaultChecked={data.notify_likes!==false}/>Likes on my posts</label>
       <label className="check"><input type="checkbox" name="notify_comments" defaultChecked={data.notify_comments!==false}/>Comments on my posts and replies to me</label>
+      <label className="check"><input type="checkbox" name="notify_been" defaultChecked={data.notify_been!==false}/>“I’ve been there” on my posts, and stories connected to mine</label>
       <label className="check"><input type="checkbox" name="notify_follows" defaultChecked={data.notify_follows!==false}/>New followers</label>
       <small>These appear under the bell. Scarr doesn’t email you about them.</small>
       <h3>Profile visibility</h3>
@@ -196,6 +236,7 @@ export function ProfileSettings({close}:{close:()=>void}){
         <DownloadData/>
         <button type="button" className="leave" disabled={busy} onClick={()=>{setError('');setMessage('');setView('leave')}}>Delete my account</button>
       </div>
+      <PolicyLinks newTab/>
     </form>}
     {error && <p role="alert">{error}</p>}
   </Modal>

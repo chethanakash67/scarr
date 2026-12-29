@@ -40,7 +40,7 @@ function consumeGoogle(res:Response,secure:boolean){
   res.clearCookie(googleCookie,{httpOnly:true,secure,sameSite:'lax',path:'/'})
 }
 
-async function issue(res:Response,secret:string,email:string,purpose:Purpose,sub?:string,boundUser?:Account,googleSecure?:boolean,choose_name=false){
+export async function issue(res:Response,secret:string,email:string,purpose:Purpose,sub?:string,boundUser?:Account,googleSecure?:boolean,choose_name=false){
   if(!emailReady()){
     const admin=purpose!=='password' && isAdminKey(email)
     res.status(503).json({error:admin
@@ -51,6 +51,8 @@ async function issue(res:Response,secret:string,email:string,purpose:Purpose,sub
   const id=randomUUID()
   const code=randomInt(1000000).toString().padStart(6,'0')
   const mac=hashCode(secret,id,purpose,code)
+  // These codes work only for the member who asked, while their session is the current one.
+  const bound=purpose==='password' || purpose==='delete'
   await db.query("DELETE FROM email_challenges WHERE expires_at<now()-interval '1 hour'")
   const created=await db.query(`
     INSERT INTO email_challenges (id,email,purpose,google_sub,mac,login_user,login_version,password_user,password_version)
@@ -66,7 +68,7 @@ async function issue(res:Response,secret:string,email:string,purpose:Purpose,sub
       AND (email_challenges.sends<$10 OR email_challenges.window_started_at<=now()-interval '1 hour') RETURNING id`,
     [id,email,purpose,sub??null,mac,
       purpose==='login'?boundUser?.id:null,purpose==='login'?boundUser?.session_version:null,
-      purpose==='password'?boundUser?.id:null,purpose==='password'?boundUser?.session_version:null,hourlyCodes])
+      bound?boundUser?.id:null,bound?boundUser?.session_version:null,hourlyCodes])
   if(!created.rowCount){
     const {rows:[last]}=await db.query('SELECT sends FROM email_challenges WHERE email_key=longhand_email_key($1) AND purpose=$2',[email,purpose])
     res.status(429).json({error:last?.sends>=hourlyCodes?'too many codes requested for this address. try again in an hour.':'wait one minute before requesting another code'})
@@ -82,6 +84,13 @@ async function issue(res:Response,secret:string,email:string,purpose:Purpose,sub
   }
   if(purpose==='google' && googleSecure!==undefined)consumeGoogle(res,googleSecure)
   res.status(202).json(reply)
+}
+
+/** Checks a code that confirms deleting an account. Five wrong ones end it. */
+export async function codeMatches(secret:string,id:string,code:string,uid:string,version:number){
+  const {rows:[row]}=await db.query(`UPDATE email_challenges SET attempts=attempts+1 WHERE id=$1 AND purpose='delete'
+    AND password_user=$2 AND password_version=$3 AND expires_at>clock_timestamp() AND attempts<5 RETURNING mac`,[id,uid,version])
+  return !!row && timingSafeEqual(row.mac,hashCode(secret,id,'delete',code))
 }
 
 // Serialize identity changes for one mailbox, including simultaneous Google and

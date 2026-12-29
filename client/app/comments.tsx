@@ -2,11 +2,14 @@
 import Link from 'next/link'
 import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {api,type Post} from './model'
+import {StoryAuthor,called} from './anonymous'
+import {Decide,deleteComment} from './moderation'
 import {Report} from './safety'
 import {Icon,useSession} from './shell'
 import {pasted,pasteShortcut} from './write/typing'
 
-type Comment={id:string,body:string,user_id:string,username:string,display_name:string|null,created_at:string,
+// The writer of an anonymous story has no name on their comments there. by_author marks them.
+type Comment={id:string,body:string,user_id:string|null,username:string|null,by_author?:boolean,is_mine?:boolean,reply_to_author?:boolean,display_name:string|null,created_at:string,
   thread_id?:string|null,reply_to?:string|null,reply_to_username?:string|null}
 type Thread=Comment & {unavailable?:boolean,replies:Comment[],replies_cursor:string|null,earlier_cursor?:string|null}
 type Page={comments:Thread[],next_cursor:string|null,total:number,found?:boolean}
@@ -21,10 +24,22 @@ function keepText(key:string,text:string){
 function keptText(key:string){
   try{return sessionStorage.getItem(key)??unsent.get(key)??''}catch{return unsent.get(key)??''}
 }
+/** One ID for each comment someone means to post. It is kept with the text, so trying again after a
+ * lost answer, even after a reload, finds the comment instead of adding a second one. */
+function attempt(key:string){
+  const had=keptText(key+':id')
+  if(had)return had
+  // randomUUID is missing on plain http addresses.
+  const b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128
+  const id=[...b].map(x=>x.toString(16).padStart(2,'0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/,'$1-$2-$3-$4-')
+  keepText(key+':id',id)
+  return id
+}
+const forget=(key:string)=>{keepText(key,'');keepText(key+':id','')}
 const status=(e:unknown)=>(e as {status?:number}).status
 
-function CommentForm({post,target,added,close,disabled,id,label}:{
-  post:string,target?:Comment,added:(c:Comment)=>void,close?:()=>void,disabled?:boolean,id?:string,label:string
+function CommentForm({post,target,added,arrived,close,disabled,id,label,hidden}:{
+  hidden:boolean,post:string,target?:Comment,added:(c:Comment)=>void,arrived:(c:Comment)=>void,close?:()=>void,disabled?:boolean,id?:string,label:string
 }){
   const {user,signIn}=useSession()
   const key='longhand:reply:'+(target?.id??post)+':'+user!.id
@@ -43,16 +58,22 @@ function CommentForm({post,target,added,close,disabled,id,label}:{
     if(!body.trim() || saving || disabled)return
     setSaving(true);setProblem('')
     try{
-      const made=await api<Comment>('/posts/'+post+'/comments','POST',{body:body.trim(),...(target?{reply_to:target.id}:{})})
-      keepText(key,'')
+      const made=await api<Comment>('/posts/'+post+'/comments','POST',{body:body.trim(),submission_id:attempt(key),...(target?{reply_to:target.id}:{})})
+      forget(key)
       setBody('');added(made)
     }catch(e){
       if(status(e)===401)signIn({kind:'comment',id:post,reply:target?.id})
-      else setProblem((e as Error).message)
+      else{
+        // The first attempt did arrive. Posting again is a comment of its own.
+        const {code,latest}=e as {code?:string,latest?:Comment}
+        if(code==='comment_posted' || code==='comment_deleted')keepText(key+':id','')
+        if(latest && code==='comment_posted')arrived(latest)
+        setProblem((e as Error).message)
+      }
     }finally{setSaving(false)}
   }
   return <form className="reply" onSubmit={submit}>
-    <textarea id={id} ref={box} rows={2} aria-label={label} placeholder={target?'reply to @'+target.username+'…':'write a comment…'}
+    <textarea id={id} ref={box} rows={2} aria-label={label} placeholder={target?'reply to '+called(target.username)+'…':'write a comment…'}
       value={body} disabled={saving} onPaste={refuse} onDrop={refuse} onDragOver={e=>e.preventDefault()}
       onKeyDown={e=>{if(pasteShortcut(e))refuse(e)}}
       onChange={e=>{
@@ -62,8 +83,9 @@ function CommentForm({post,target,added,close,disabled,id,label}:{
       }}/>
     {hint && <p role="status" className="muted">{hint}</p>}
     {problem && <p role="alert">{problem}</p>}
+    {hidden && <p className="replyingAs">Commenting as <StoryAuthor/></p>}
     <div className="row"><small>{[...body].length} / 1000</small>
-      <span>{close && <button type="button" disabled={saving} onClick={()=>{keepText(key,'');close()}}>cancel</button>}
+      <span>{close && <button type="button" disabled={saving} onClick={()=>{forget(key);close()}}>cancel</button>}
         <button className="primary" disabled={disabled || saving || !body.trim()}>{target?'post reply':'post comment'}</button></span>
     </div>
   </form>
@@ -71,6 +93,9 @@ function CommentForm({post,target,added,close,disabled,id,label}:{
 
 export function Comments({post,count,onCount,single}:{post:Post,count:number,onCount:(n:number)=>void,single:boolean}){
   const {user,signIn}=useSession()
+  const own=(c:Comment)=>!!user && !!c.is_mine
+  // Whoever wrote an anonymous story stays anonymous when they comment on it.
+  const hidden=!!user && !!post.is_anonymous && !!post.is_mine
   const [items,setItems]=useState<Thread[]>([])
   const [cursor,setCursor]=useState<string|null>(null)
   const [loading,setLoading]=useState(true)
@@ -140,10 +165,13 @@ export function Comments({post,count,onCount,single}:{post:Post,count:number,onC
     if(user){setAnswering(open=>open===c.id?null:c.id);return}
     signIn({kind:'comment',id:post.id,reply:c.id})
   }
-  function added(c:Comment){
+  /** Shows a new comment. One from an earlier attempt may be in the list already. */
+  function arrived(c:Comment){
+    if(items.some(t=>t.id===c.id || t.replies.some(r=>r.id===c.id)))return
     setItems(old=>c.thread_id?old.map(t=>t.id===c.thread_id?{...t,replies:[...t.replies,c]}:t):[{...c,replies:[],replies_cursor:null},...old])
-    onCount(count+1);setAnswering(null)
+    onCount(count+1)
   }
+  function added(c:Comment){arrived(c);setAnswering(null)}
   async function more(thread:Thread,before=false){
     setSaving(true);setProblem('')
     try{
@@ -160,14 +188,18 @@ export function Comments({post,count,onCount,single}:{post:Post,count:number,onC
   }
   // A deleted comment keeps its place while replies to it remain, also ones not loaded yet.
   function worthKeeping(t:Thread){return !t.unavailable || t.replies.length>0 || !!t.replies_cursor || !!t.earlier_cursor}
+  const [removing,setRemoving]=useState<Comment|null>(null)
+  function removed(id:string){
+    setItems(old=>old.map(t=>t.id===id?{...t,unavailable:true}:{...t,replies:t.replies.filter(r=>r.id!==id)})
+      .filter(worthKeeping))
+    onCount(Math.max(0,count-1))
+  }
   async function remove(id:string){
     if(!window.confirm('delete this comment?'))return
     setSaving(true);setProblem('')
     try{
       await api(endpoint+'/'+id,'DELETE')
-      setItems(old=>old.map(t=>t.id===id?{...t,unavailable:true}:{...t,replies:t.replies.filter(r=>r.id!==id)})
-        .filter(worthKeeping))
-      onCount(Math.max(0,count-1))
+      removed(id)
     }catch(e){
       if(status(e)===401)signIn({kind:'login'})
       else setProblem((e as Error).message)
@@ -176,26 +208,27 @@ export function Comments({post,count,onCount,single}:{post:Post,count:number,onC
   function entry(c:Comment){
     return <>
       <div className={'response'+(c.id===focus?.id?' focused':'')} id={'comment-'+c.id}>
-        <Link href={'/u/'+c.username}>{c.display_name} @{c.username}</Link>
-        <p dir="auto">{c.reply_to!==c.thread_id && c.reply_to_username && <Link className="answers" href={'/u/'+c.reply_to_username}>@{c.reply_to_username}</Link>}{c.body}</p>
+        {c.username?<Link href={'/u/'+c.username}>{c.display_name} @{c.username}</Link>:<StoryAuthor/>}
+        <p dir="auto">{c.reply_to!==c.thread_id && c.reply_to_username && <Link className="answers" href={'/u/'+c.reply_to_username}>@{c.reply_to_username}</Link>}{c.reply_to!==c.thread_id && c.reply_to_author && <span className="answers">the author</span>}{c.body}</p>
         <div className="responseActions">
-          <button aria-expanded={answering===c.id} aria-label={'reply to @'+c.username} onClick={()=>answer(c)}>reply</button>
-          {(c.user_id===user?.id || user?.is_admin) && <button disabled={saving || loading} onClick={()=>remove(c.id)}>delete comment</button>}
-          {c.user_id!==user?.id && <Report kind="comment" id={c.id}/>}
+          <button aria-expanded={answering===c.id} aria-label={'reply to '+called(c.username)} onClick={()=>answer(c)}>reply</button>
+          {(own(c) || user?.is_admin) && <button disabled={saving || loading} onClick={()=>own(c)?remove(c.id):setRemoving(c)}>delete comment</button>}
+          {!own(c) && <Report kind="comment" id={c.id}/>}
         </div>
       </div>
-      {answering===c.id && user && <CommentForm key={c.id} post={post.id} target={c} added={added} close={()=>setAnswering(null)} label={'your reply to @'+c.username}/>}
+      {answering===c.id && user && <CommentForm key={c.id} hidden={hidden} post={post.id} target={c} added={added} arrived={arrived} close={()=>setAnswering(null)} label={'your reply to '+called(c.username)}/>}
     </>
   }
   return <section className="thread" aria-label="comments" ref={root}>
-    {user?<CommentForm post={post.id} added={added} disabled={loading || failed} id={single?'reply':undefined} label="write a comment"/>:
+    {user?<CommentForm hidden={hidden} post={post.id} added={added} arrived={arrived} disabled={loading || failed} id={single?'reply':undefined} label="write a comment"/>:
       <button className="prompt" onClick={()=>signIn({kind:'comment',id:post.id})}><Icon name="comment"/>sign in or sign up to comment</button>}
     {problem && <p role="alert">{problem}</p>}
+    {removing && <Decide decision={deleteComment(post.id,removing.id,removing.username)} close={()=>setRemoving(null)} done={()=>{removed(removing.id);setRemoving(null)}}/>}
     {gone && <p role="status" className="muted">The comment you were looking for isn’t available any more.</p>}
     {!items.length && !cursor && !loading && !failed && <p className="muted">no comments yet</p>}
     {items.map(t=><div key={t.id} className="conversation">
       {t.unavailable?<p className="response muted">This comment isn’t available.</p>:entry(t)}
-      {(t.replies.length>0 || t.replies_cursor || t.earlier_cursor) && <div className="replies" role="group" aria-label={t.unavailable?'replies':'replies to @'+t.username}>
+      {(t.replies.length>0 || t.replies_cursor || t.earlier_cursor) && <div className="replies" role="group" aria-label={t.unavailable?'replies':'replies to '+called(t.username)}>
         {t.earlier_cursor && <button disabled={saving || loading} onClick={()=>more(t,true)}>show earlier replies</button>}
         {t.replies.map(r=><div key={r.id}>{entry(r)}</div>)}
         {t.replies_cursor && <button disabled={saving || loading} onClick={()=>more(t)}>show more replies</button>}

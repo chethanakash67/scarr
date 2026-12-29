@@ -110,43 +110,56 @@ The home feed loads eight posts at a time. Guests start on Latest. Members start
 | POST /auth/signup, /auth/login, /auth/logout and GET /auth/me | Session management |
 | GET /posts?cursor=…&sort=home, for-you, following, latest or top | Public, with viewer-specific like state |
 | GET /posts/:id and GET /users/:username?cursor=… | Public |
-| GET /posts?q=…&tag=technical | Public, combines with any sort. q also matches tag names. The website uses only the tag for now. A post matches if any of its tags does |
+| GET /posts?q=…&tag=technical&type=memory | Public, combines with any sort. q also matches tag names. A post matches if any of its tags does |
+| GET /search?q=…&type=…&tag=…&cursor=… | Public, stories that contain every word in their text, tags or kind. Best match first, ten at a time, as short excerpts |
 | GET /people?q=…&cursor=… | Public, members whose name or username matches |
 | GET /me/replies?q=…&cursor=… | Signed in, replies to your comments |
-| POST /posts | Signed in, sends body, keystroke_log and optional used_voice, voice_log and tags: one topic, alone or with one of its details. An optional submission_id (UUID) makes a retry return the first post instead of a second one. Returns the id and score |
+| POST /posts | Signed in, sends body, keystroke_log and optional used_voice, voice_log and tags: one topic, alone or with one of its details. Optional experience_type, related_to (the story it answers), anonymous, allow_sharing and draft_end. An optional submission_id (UUID) makes a retry return the first post instead of a second one. An optional draft names the draft it comes from, so a retry with other tags returns 409 with the story already published. A story an administrator took down is never published again by a retry. Returns the id, the score and whether sharing is allowed |
+| POST /posts/:id/comments | Signed in, body, optional reply_to and submission_id. Sending the same ID again returns the first comment |
 | POST and DELETE /posts/:id/like | Signed in, idempotent |
-| PATCH /posts/:id | Author only, for 30 minutes after publishing. Sends body, tags, the keystroke_log of this edit and the revision it started from. An older revision returns 409 with the saved version |
+| POST and DELETE /posts/:id/been | Signed in, idempotent. Returns the total and the viewer’s own state, never who reacted |
+| GET /posts/:id/related?cursor=… | Public, stories published as an answer to this one |
+| GET and PUT /me/draft, POST /me/draft/discard | Signed in, the member’s own unfinished story. A save that started from an older revision returns 409 with the newest copy. GET /me/draft?did=… also tells whether those drafts were published or discarded, however long ago |
+| POST /me/draft/ticks | Signed in. Adds to the ticks of “Post anonymously” remembered for each of the member’s stories, up to 60 at a time. Counts only grow |
+| PATCH /posts/:id | Author only, for 30 minutes after publishing. Sends body, the keystroke_log of this edit, the revision it started from and tags if they were changed. An older revision returns 409 with the saved version |
+| POST and DELETE /posts/:id/sharing | Author only, lets Scarr share the story elsewhere, or stops that |
+| GET /me/anonymous?q=…&cursor=… | Signed in, the member’s own anonymous stories with their totals |
+| POST /auth/keep | Keeps an account that is waiting to be deleted. Needs the short-lived token that signing in to it returns |
 | GET /public-pages | Public, addresses of posts and writers for the sitemap |
-| DELETE /posts/:id | Author or admin, sets deleted_at |
+| DELETE /posts/:id | Author, or an admin with a reason. Sets deleted_at |
 | GET /admin/summary | Admin only, totals for members, posts and comments |
 | GET /admin/users?q=...&cursor=... | Admin only, searchable members with email, join date, post count and status |
-| POST and DELETE /admin/users/:id/suspension | Admin only, blocks or restores sign-in |
-| GET /admin/reports and POST /admin/reports/:id/close | Admin only, open reports and marking them handled. Closing also closes the other reports about the same thing up to the as_of time of the list |
-| DELETE /admin/users/:id | Admin only, permanently deletes the account and its related content |
+| POST and DELETE /admin/users/:id/suspension | Admin only, blocks or restores sign-in. Needs a reason |
+| POST and DELETE /admin/posts/:id/hidden, GET /admin/hidden | Admin only, hides a story from everyone, restores it and lists hidden ones. Needs a reason |
+| GET /admin/reports?status=…&q=…&cursor=… | Admin only, reports that are pending, reviewing, resolved or dismissed |
+| POST /admin/reports/:id/status | Admin only, moves a report on. Resolving or dismissing needs a reason. The other reports it covers are named in seen, each with the status it was shown with. If one has changed since, nothing is closed and it returns 409 |
+| POST /admin/stories/:id/writer | Admin only, tells who wrote an anonymous story. Needs a reason and is recorded without the writer’s name |
+| GET /admin/shareable?state=…&cursor=… | Admin only, stories whose writers allowed sharing, or stopped allowing it, with the credit to use |
+| GET /admin/history?q=…&cursor=… | Admin only, every moderation action with its reason and what was true before |
+| DELETE /admin/users/:id | Admin only, permanently deletes the account and its related content. Needs a reason |
 
 Passwords use bcrypt at cost 12 with an 8-character minimum and a 72-byte ceiling. Sessions use signed seven-day JWTs in HTTP-only SameSite=Lax cookies. Logout clears the browser cookie. A password reset revokes existing sessions. Otherwise a copied token can remain valid until expiry. Zod validates requests, Helmet sets API headers, and CORS plus an origin check restrict browser writes. The default limits are 30 authentication attempts and 12 post attempts per IP per 15 minutes.
 
-Writers can correct a post for 30 minutes after publishing, from **edit** on the post. The server checks the time and accepts only typed changes: the edit needs about as many typed characters as it adds to the old text. Dictation is not offered while editing. The new keys are added to the stored log and the post is scored again. An edit never touches the unpublished draft. If the post was changed in another tab or device since editing began, nothing is overwritten: the editor shows the saved version beside the writer's own text.
+Writers can correct a post for 30 minutes after publishing, from **Edit** in the post’s ⋯ menu. The server checks the time and accepts only typed changes: the edit needs about as many typed characters as it adds to the old text. Dictation is not offered while editing. The new keys are added to the stored log and the post is scored again with the current rule. An edit never touches the unpublished draft. If the post was changed in another tab or device since editing began, nothing is overwritten: the editor shows the saved version beside the writer's own text.
 
-Each page sends the ID of the member it was opened for in the X-Scarr-Member header. After switching accounts in another tab, the API refuses its changes with 409, and the writer keeps the draft and asks for the right account.
+Each page sends the ID of the member it was opened for in the X-Scarr-Member header. After switching accounts in another tab, the API refuses its changes and its private pages with 409, and the writer keeps the draft and asks for the right account.
 
-After trimming outer whitespace, the body must have 80–5,000 Unicode code points. The writer holds up to 5,000 code points including spaces. Text is rendered as plain text. There are no embeds. Drafts and their timing data persist per user in localStorage on this browser until publish or clearing site data. Tabs share one draft and follow each other's edits. Each draft carries a revision clock (client/app/write/shared-draft.ts), so an older copy never replaces newer words. If two tabs change the text at the same time, both versions are kept and the writer chooses. Publishing clears only the revision that was published, and the same draft and text always use the same submission ID. Unsent comments and replies are kept in sessionStorage for that tab, per member, until they are sent or cancelled. They are readable on the device, including after logout. Avoid shared devices for sensitive drafts. Soft deletion removes a story from public queries and averages. It leaves its body, likes and event log in PostgreSQL.
+After trimming outer whitespace, the body must have 80–5,000 Unicode code points. The writer holds up to 5,000 code points including spaces. Text is rendered as plain text. There are no embeds. Drafts and their timing data are kept per user in localStorage and in the member’s account until they are published or discarded. Tabs share one draft and follow each other's edits. Each draft carries a revision clock (client/app/write/shared-draft.ts), so an older copy never replaces newer words. If two tabs change the text at the same time, both versions are kept and the writer chooses. Publishing clears only the revision that was published, and the same draft and text always use the same submission ID. Unsent comments and replies are kept in sessionStorage for that tab, per member, until they are sent or cancelled. They are readable on the device, including after logout. Avoid shared devices for sensitive drafts. Soft deletion removes a story from public queries and averages. It leaves its body, likes and event log in PostgreSQL.
 
 ### The score is a signal, never proof
 
-The client records up to 20,000 pairs of elapsed milliseconds and type. The log never contains letters. The submitted body is stored separately. Types are c for a normal character, s for . ! ?, b for backward deletion, d for forward deletion, n for newline, p for blocked insertion, f for focus loss and g for return. The server stores the raw log, the subscores and the total, and ignores client scores. The API returns only the total. Logs and subscores never leave it. Typing patterns can still be sensitive.
+The client records up to 20,000 pairs of elapsed milliseconds and type. The log never contains letters. The submitted body is stored separately. Types are c for a normal character, s for . ! ?, b for backward deletion, d for forward deletion, n for newline, p for blocked insertion, f for focus loss and g for return. The server stores the raw log, the subscores and the total, and ignores client scores. The API returns only the total, and only to its author. Logs and subscores never leave it. Typing patterns can still be sensitive.
 
-`server/src/scoring.ts` contains the pure calculation. Event intervals are clipped to 30–5,000 ms. The first key has no preceding rhythm gap. Non-key events contribute elapsed time without becoming keys. An original key gap over five seconds is excluded from active time before its clipped duration could disguise it.
+`server/src/scoring.ts` contains the calculation. Entries less than 8 ms apart, such as a swiped word, a suggestion or a composed letter, count as one action. Gaps are limited to 5 seconds. Fewer than 50 actions are too few to judge.
 
-| Component | Maximum | Calculation |
+| Part | Counts for | Calculation |
 | --- | ---: | --- |
-| Removed text | 40 | (characters written − characters published) / characters written. Typing “hello iam chethan” and publishing “hello iam” removes 8 of 17. Zero earns nothing, rising linearly to 40 at 10% and staying there. |
-| Rhythm | 20 | Population standard deviation divided by mean key gap. Zero through 0.3, linear to 20 at 0.6. |
-| Sentence pauses | 15 | Median key gap after a sentence ending divided by overall median key gap. Zero at or below 1 or without data, linear to 15 at 2. |
-| Speed | 10 | (c/5) divided by active minutes. Linear up to 15 WPM, full through 110, linear down to zero at 150. |
-| Session | 15 | Deduct 5 per blocked insertion, 5 for over 300 characters without a gap above two seconds, and 3 per focus return after a loss with over 40 inserted characters in three seconds. Floor at zero. |
+| Rhythm | half | Standard deviation divided by mean gap. Zero through 0.2, full at 0.6. |
+| Stopping to think | half | The better of two signs: longer pauses after sentences, or long pauses anywhere, about one per 150 characters. A story of a sentence or two is judged by rhythm alone when that is higher. |
+| Rework | up to a tenth of what is missing | Separate places that were reworked, however much was deleted in each. It can only add, so fluent writers lose nothing and typing junk to delete it gains next to nothing. |
+| Deductions | | 5 per refused paste up to 15, 5 per burst of over 40 actions within three seconds of coming back to the page up to 15, and up to 60 for a pace no hand can reach. |
 
-The sum is clamped to 0–100, kept to two decimals and divided by 20 to show it out of 5. After migrations, `server/src/score.ts` scores posts from an older rule again using their saved logs. Dictated words count as written, estimated from the average word length in the post. Zero rhythm points for CV 0.2–0.3 and the ramp below 15 WPM fill unspecified ranges. When there are no normal character events, all components are zero. Automated typing scripts can fake event logs and the score. A high number cannot establish authorship or factual accuracy.
+Typing speed does not count, slow or fast. The result is 0–100 and shown out of 5, **only to the writer**: the API sends other people how a story was made and never the number. When there is too little to judge, the writer sees “not enough to score yet” and the API returns null. `score_version` records the rule used. Stories keep the score they were published with. Timing cannot show who wrote a text or whether AI was used.
 
 ### Mic and paste limits
 
@@ -154,7 +167,7 @@ Use **dictate** to append speech in the selected language and **stop** to review
 
 While you speak, the writer records pairs of silence in milliseconds and the number of words that followed, never the words or audio. `client/app/write/voice.ts` uses those silences to add commas, full stops and capitals, because the speech service returns plain words. A pause after a word like “the” or “because” is treated as thinking and does not end the sentence. In English you can also say “comma”, “full stop”, “question mark”, “new line” or “new paragraph”. If the browser stops listening after a silence, dictation starts again by itself until you choose **stop** or say nothing for a minute. The writer turns on the browser's spelling check. Words the service misheard still need correcting by hand.
 
-`server/src/voice.ts` scores the spoken part out of 100: pauses to think 40, filler and repeated words 20, speaking rhythm 25 and speaking pace 15. A post that is both typed and spoken blends both scores by their share of the text. Voice posts from before migration 011 have no pauses saved, so only their typed part counts.
+`server/src/voice.ts` scores the spoken part from pauses to think (50%), speaking rhythm (35%) and a possible speaking pace (15%). Filler and repeated words can only add. Fewer than 12 recorded words are too few to judge. A post that is both typed and spoken is judged in two parts, counted by their share of the text. 
 
 Posts and comments must be typed. Posts can also be dictated. The writer prevents Ctrl/Cmd+V, Shift+Insert, paste events including context-menu paste, dropped text and detectable beforeinput replacements. Choosing a correction of up to three words from the browser's spelling menu is allowed. It also checks the resulting input when beforeinput was not cancelable. A single insertion of more than 50 characters is refused whatever the browser calls it, because clipboard suggestions, extensions and writing assistants can look like typing. While a phone keyboard is composing, only the text it adds counts, so it can punctuate a spoken phrase. Comments, replies, the headline and About follow the same rule, checked only in the browser. The API refuses a post without voice when its log has fewer typed characters than the text. Nothing can stop someone retyping text from another screen. Mobile keyboards, IMEs, voice typing, accessibility tools and autofill may look like normal typing or a paste. A legitimate correction may be blocked. Direct API clients can fabricate both the timing log and voice flag. Never use this heuristic alone to penalize a writer.
 
@@ -168,25 +181,57 @@ The first page of a visit plays a two-second animation from `client/app/intro.ts
 
 ## Profiles, social connections and comments
 
-**Edit profile** updates your public name, photo, cover image or colour, headline, About, pronouns, location and website. Work, education, up to six writing topics, five languages and four additional links are optional. All of these details are public when provided. Names may repeat and contain spaces. Usernames are unique, stored lowercase and contain 3–24 ASCII letters, digits or underscores. A username is chosen once and cannot be changed, so profile links keep working. Follows, posts and appreciations are tied to the account ID. Migration 005 prompts accounts matching the old reader_ plus 12 hexadecimal digits pattern to confirm their own names. Other existing accounts can set a name in the editor.
+**Edit profile** saves only what was changed. If the same field was changed in another tab, it shows the newer value first. It updates your public name, photo, cover image or colour, headline, About, pronouns, location and website. Work, education, up to six writing topics, five languages and four additional links are optional. All of these details are public when provided. Names may repeat and contain spaces. Usernames are unique, stored lowercase and contain 3–24 ASCII letters, digits or underscores. A username is chosen once and cannot be changed, so profile links keep working. Follows, posts and appreciations are tied to the account ID. Migration 005 prompts accounts matching the old reader_ plus 12 hexadecimal digits pattern to confirm their own names. Other existing accounts can set a name in the editor.
 
 ### Experience tags and search
 
-Tags are optional. A writer can choose one topic, such as Technical, Financial or Relationships, and then one detail that goes with it, such as Interview or Strategy. Posts from before this keep the tags they have. Hover over a chosen tag to remove it before publishing. On touch screens the cross is always visible. A tag on a post opens similar posts. The search box in the feed finds members by name or username. Searching post text is still available in the API. The list lives in `server/src/tags.ts` and `client/app/tags.ts`. Change both. Removing a tag that posts already use hides it on those posts. Posts from before migration 009 have no tag.
+Tags are optional. A writer can choose one topic, such as Technical, Financial or Relationships, and then one detail that goes with it, such as Interview or Strategy. Posts from before this keep the tags they have. Hover over a chosen tag to remove it before publishing. On touch screens the cross is always visible. A tag on a post opens similar posts. The list lives in `server/src/tags.ts` and `client/app/tags.ts`. Change both. Removing a tag that posts already use hides it on those posts. Posts from before migration 009 have no tag.
+
+**Kind of experience** is a separate, optional choice: Failure, Achievement, Experiment, Realisation, Unexpected or Memory. It can be changed while a post can be edited. Older posts have none.
+
+The search box finds stories by their words, tags and kind, or people by name. Results follow the typing after a short pause. A trigram index (`posts_words`) keeps it fast. If the database does not offer `pg_trgm`, search still works and only gets slower. Searches are not stored.
+
+### “I’ve been there” and connected stories
+
+Readers can say they have been through the same thing. Everyone sees the total. Nobody, including the writer, is told who it was. Afterwards a small invitation offers to write about it. A story written that way links to the first one, which lists it under **Related experiences**. The link is saved only when the story is published, can be removed before that, and does not change later. If either story goes away, the other stays.
+
+### Drafts
+
+Drafts are saved in the browser and, about a second after the last change, to the member’s account. Only their owner can read them. When two versions are combined, permission to share stays only with the text it was given for, and a text that was going to be anonymous stays so, also while it is set aside. Every tick of the box is counted, and unticking it undoes only the ticks that page had heard of, only for the text on screen. So a tick made in another tab or on another device never disappears by itself, whatever order the changes arrive in and whatever the clocks say. The box can tick itself again when such a tick arrives later. Words added to a draft that was published anonymously elsewhere stay anonymous too, until the writer unticks the box. The browser and the account remember the ticks of a story apart from its texts, because one version may be published or discarded while another goes on elsewhere. The API refuses to publish a story with a name while it knows of a tick that the page has not taken back. Discarding a draft leaves versions alone that the page never held, and publishing one version names the ones left over, by a fingerprint of their text, so other tabs and devices keep them. A box ticked on an empty page stays ticked when another draft ends, unless the page that published or discarded that draft already knew of the tick. Then the next draft starts unticked. Discarding without a connection is kept in the browser and told to the account later. The account remembers which drafts have ended, without their words, so a device that was offline cannot bring one back. `shared-draft.ts` keeps several tabs in step and `remote-draft.ts` several devices. When two change the same draft at once, both versions are kept. Deleted text and the questions shown on the empty page are never sent.
+
+### Anonymous stories
+
+**Post anonymously**, above the publish button, hides the writer’s name. Everyone else sees “Anonymous”, and the writer’s own comments on that story say “Anonymous · Author”. Only the writer finds the story on their profile, under **Anonymous**. The choice is final in both directions: the API never changes it after publishing.
+
+The API, not the page, leaves out the name. `byline()` and `veiled()` in `server/src/anonymous.ts` are used by every query that returns a story or a comment. Use them in new queries too. The author gets `is_mine`, nobody gets the account’s ID. Blocks do not hide anonymous stories, because a story that vanishes after blocking someone would tell who wrote it. The writer still gets no notifications from people they blocked.
+
+Administrators see “Anonymous” as well. **See who wrote it** asks for a reason and is kept in the history. This is not absolute anonymity: the database knows the writer, and the words themselves can give someone away.
+
+Migration 017 adds this. After an anonymous story exists, do not go back to an older release: it would show the name.
+
+### Sharing permission
+
+**Let Scarr share this story** is off unless the writer ticks it. It covers posting the story, or part of it, on Scarr’s own pages in other apps. Only the writer and administrators see the choice, and the writer can change it at any time. **admin → Shareable** lists these stories with the credit to use, which is always “Anonymous” for an anonymous one. If the wording changes in meaning, raise `shareTerms` in `server/src/sharing.ts`, and decide then whether writers who agreed to older wording must be asked again. Today every permission counts, whichever version it was given for. Correcting a story in its first 30 minutes keeps the permission.
 
 ### Notifications
 
-The bell in the header counts new likes, comments, replies and followers since you last opened it. Likes are grouped by post. Settings has a switch for each kind, and replies share the one for comments. Nothing is emailed, and appreciations stay anonymous. Notifications are read from the likes, comments and follows themselves, so undoing one removes it, and blocked members never appear. Activity from before migration 010 counts as seen. The count refreshes on each page, when the tab returns and once a minute.
+The bell in the header counts new likes, comments, replies and followers since you last opened it. Likes are grouped by post. Settings has a switch for each kind, and replies share the one for comments. Nothing is emailed, and appreciations stay anonymous. Notifications are read from the likes, comments and follows themselves, so undoing one removes it. Blocked members never appear by name. An anonymous story connected to yours is still announced, without a name, because its silence would tell who wrote it. Activity from before migration 010 counts as seen. The count refreshes on each page, when the tab returns and once a minute.
 
 Endpoints: GET /me/notifications?cursor=…, GET /me/notifications/unread and POST /me/notifications/seen.
 
 ### Safety and your data
 
-**Block** and **Report** are on each profile. Posts and comments can be reported too. Blocking works both ways while signed in: neither member sees the other's posts, comments or profile, and follows between them end. Public posts stay readable to signed-out visitors. Administrators cannot block or be blocked. Reports appear in the admin panel until they are handled or the content is removed.
+**Report** and **Block** are in the ⋯ menu of a profile, and **Report** is in the menu of every story and on comments. Blocking works both ways while signed in: neither member sees what the other posts under their name, neither can reply, react or follow, and follows between them end. Anonymous stories stay visible. Whoever blocked can still open an empty profile to unblock. Totals, such as likes and followers, count everyone. Public posts stay readable to signed-out visitors. Administrators cannot block or be blocked.
 
-**Settings** also lists blocked accounts, downloads a member's data as JSON and deletes their own account after they type their username and password, if they have one. Deletion is immediate and permanent. The download leaves out password hashes, Google identifiers, typing logs and reports made by others.
+Administrators work through reports under **admin**: pending, under review, resolved and dismissed. They can hide and restore stories, delete stories and comments, and suspend, restore or delete accounts. Each action asks for a reason and is kept in the history with who did it, when and what was true before. Reports never remove anything by themselves.
 
-Endpoints: POST and DELETE /accounts/:id/block, GET /me/blocks, POST /reports, GET /me/export and DELETE /me.
+**Settings** also lists blocked accounts, downloads a member's data as JSON and deletes their own account after they type their username, confirm with their password or, for Google accounts, a code sent by email, and tick a box. They choose between 30 days and right now. With 30 days, the member is signed out and everything they wrote is hidden at once. Signing in before then offers **Keep my account**, which brings it all back. After that moment it can’t be kept any more. The API removes accounts whose time is up when it starts, once an hour and when someone tries to sign in to one. Deleting is permanent. The download leaves out password hashes, Google identifiers, typing logs, also those of drafts, and reports made by others.
+
+Endpoints: POST and DELETE /accounts/:id/block, GET /me/blocks, POST /reports, GET /me/export, POST /me/delete/code and DELETE /me.
+
+### Privacy, terms and guidelines
+
+The pages at /privacy, /terms and /guidelines are **drafts for review**. `start.mjs` shows them on your own computer. A public site answers 404 and shows no links to them until `SCARR_POLICIES=approved` is set there. Before that, replace every “To decide” note in `client/app/policy-text.tsx` and have the text checked.
 
 **Settings & privacy** shows the signed-in member's email and sign-in methods. Birth date is optional and private. Sharing a birthday reveals only the day and month. Members can select a home feed and sign out of all devices.
 

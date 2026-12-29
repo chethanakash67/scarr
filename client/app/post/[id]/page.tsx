@@ -2,8 +2,10 @@ import type {Metadata} from 'next'
 import {cache} from 'react'
 import {read} from '../../read'
 import {Story} from '../../timeline'
-import type {Post} from '../../model'
+import {RelatedStories} from '../../connected'
+import type {Post,Related} from '../../model'
 import {Back} from '../../shell'
+import {forViewer} from '../../for-viewer'
 type Props={params:Promise<{id:string}>}
 const load=cache((id:string)=>read<Post>('/posts/'+encodeURIComponent(id)))
 /** Shortens at a word, never inside an emoji. */
@@ -19,13 +21,15 @@ export async function generateMetadata({params}:Props):Promise<Metadata>{
   const post=await load(id)
   const text=post.body.replace(/\s+/gu,' ').trim()
   const opening=/^.+?[.!?।…]["'”’)]*(?=\s|$)/u.exec(text)?.[0]??text
-  const title=cut(opening,70),author=post.display_name||'@'+post.username
+  const title=cut(opening,70),author=post.username?post.display_name||'@'+post.username:'Anonymous'
   const description=cut(text,190),full=title+' · '+author+' on Scarr'
   return {title:full,description,alternates:{canonical:'/post/'+post.id},
     openGraph:{title,description,siteName:'Scarr',type:'article',url:'/post/'+post.id,authors:[author]},
     twitter:{card:'summary',title,description}}
 }
-export default async function Page({params}:Props){
+export default function Page(props:Props){return forViewer(content(props))}
+async function content({params}:Props){
   const {id}=await params
-  return <><Back/><Story post={await load(id)} single/></>
+  const post=await load(id)
+  return <><Back/><Story post={post} single/><RelatedStories key={id} id={id} initial={await read<Related>('/posts/'+encodeURIComponent(id)+'/related')}/></>
 }

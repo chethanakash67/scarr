@@ -103,6 +103,8 @@ dialog:has(.editProfile){width:min(484px,calc(100vw - 24px));overflow-wrap:anywh
 .passwordForm input[name=code]{font:600 22px var(--mono);letter-spacing:.35em}
 .passwordForm strong{overflow-wrap:anywhere}
 .passwordForm [role=alert]{margin-top:12px}
+.newerProfile{max-height:30dvh;overflow:auto;margin:8px 0;padding:10px 14px;border:1px solid var(--line);border-radius:4px;font-size:14px}
+.newerProfile p{margin:0}.newerProfile ul{margin:6px 0;padding-left:18px}.newerProfile li{overflow-wrap:anywhere}
 .saveBar{position:sticky;bottom:0;background:#fffefa;padding-bottom:8px}
 @media(max-width:991px){
   .mine .personHeader{flex-direction:column;text-align:center}

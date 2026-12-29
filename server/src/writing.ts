@@ -1,5 +1,6 @@
 import type {Express,RequestHandler} from 'express'
 import {z} from 'zod'
+import {byline,storyShown,veiled} from './anonymous.js'
 import {db,fold,unblocked} from './db.js'
 import {answered} from './comments.js'
 
@@ -11,7 +12,7 @@ export function writing(app:Express,signedIn:RequestHandler,limit:(n:number)=>Re
   const bookmark:RequestHandler=async(req,res)=>{
     const args=[res.locals.uid,uuid.parse(req.params.id)]
     if(req.method==='POST'){
-      const result=await db.query(`WITH target AS (SELECT id FROM posts WHERE id=$2 AND deleted_at IS NULL AND ${unblocked('user_id','$1')} FOR SHARE),
+      const result=await db.query(`WITH target AS (SELECT id FROM posts p WHERE id=$2 AND deleted_at IS NULL AND ${storyShown('p','$1')} FOR SHARE),
         added AS (INSERT INTO bookmarks(user_id,post_id) SELECT $1,id FROM target ON CONFLICT DO NOTHING)
         SELECT id FROM target`,args)
       if(!result.rowCount){res.status(404).json({error:'This post is unavailable.'});return}
@@ -29,7 +30,7 @@ export function writing(app:Express,signedIn:RequestHandler,limit:(n:number)=>Re
       await client.query('BEGIN')
       // Serialise a writer's pin requests so concurrent tabs cannot exceed the limit.
       await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[args[0]])
-      const post=await client.query('SELECT pinned_at FROM posts WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE',args)
+      const post=await client.query('SELECT pinned_at FROM posts WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND NOT is_anonymous FOR UPDATE',args)
       if(!post.rowCount){await client.query('ROLLBACK');res.status(404).json({error:'Choose one of your published posts.'});return}
       if(req.method==='POST' && !post.rows[0].pinned_at){
         const occupied=await client.query('SELECT id FROM posts WHERE user_id=$1 AND pinned_at IS NOT NULL AND deleted_at IS NULL LIMIT 3',[args[0]])
@@ -56,10 +57,11 @@ export function writing(app:Express,signedIn:RequestHandler,limit:(n:number)=>Re
     }
     // The name is the post's author. A reply also names whom it answers, while that comment is visible.
     const {rows}=await db.query(`SELECT c.id,c.body,c.created_at,c.post_id,left(p.body,180) AS excerpt,
-        a.username,a.display_name,c.reply_to IS NOT NULL AS is_reply,${answered('$2')}
-      FROM comments c JOIN users u ON c.user_id=u.id JOIN posts p ON c.post_id=p.id JOIN users a ON a.id=p.user_id
-      WHERE u.id=$1 AND (u.id=$2 OR u.show_replies) AND c.deleted_at IS NULL AND p.deleted_at IS NULL
-        AND ${unblocked('u.id','$2')} AND ${unblocked('p.user_id','$2')}
+        ${byline('p.is_anonymous',['username','display_name'])},p.is_anonymous,${veiled('c')} AS by_author,c.reply_to IS NOT NULL AS is_reply,${answered('$2')}
+      FROM comments c JOIN users m ON c.user_id=m.id JOIN posts p ON c.post_id=p.id JOIN users u ON u.id=p.user_id
+      -- What they wrote as the author of an anonymous story is listed for themselves only.
+      WHERE m.id=$1 AND (m.id=$2 OR (m.show_replies AND NOT ${veiled('c')})) AND c.deleted_at IS NULL AND p.deleted_at IS NULL
+        AND ${unblocked('m.id','$2')} AND ${storyShown('p','$2')}
         AND ($3::timestamptz IS NULL OR (c.created_at,c.id)<($3,$4::uuid))
         AND ($5='' OR strpos(${fold('c.body')},${fold('$5::text')})>0)
       ORDER BY c.created_at DESC,c.id DESC LIMIT 9`,[owner,res.locals.uid??null,after?.[0]??null,after?.[1]??null,q])

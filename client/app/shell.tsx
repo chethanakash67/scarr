@@ -4,21 +4,25 @@ import {usePathname,useRouter} from 'next/navigation'
 import {createContext,useContext,useRef,useState,useEffect,useLayoutEffect,useCallback} from 'react'
 import {actAs,api,type User,type Profile} from './model'
 import {Columns,Initial} from './community'
+import {PolicyLinks} from './policy-links'
 import {AccountForm} from './account-form'
 import {AdminPanel} from './admin'
 import {Pen} from './pen'
+import {inviteAfterSignIn} from './connected'
 import {cameFromFeed,followed,visit} from './restore'
 
-type Action={kind:'appreciate',id:string}|{kind:'write'|'login'|'signup'}|{kind:'like'|'bookmark',id:string}|{kind:'resume',id:string,switched?:boolean}|{kind:'comment',id:string,reply?:string}|{kind:'follow',username:string,remove:boolean}
+type Action={kind:'appreciate',id:string}|{kind:'write'|'login'|'signup'}|{kind:'like'|'bookmark'|'been',id:string}|{kind:'resume',id:string,switched?:boolean}|{kind:'comment',id:string,reply?:string}|{kind:'follow',username:string,remove:boolean}
 type SessionValue={
-  user:Profile|null,signIn:(action:Action)=>void,explain:()=>void,refreshNotices:()=>void,
+  user:Profile|null,policies:boolean,signIn:(action:Action)=>void,explain:()=>void,refreshNotices:(seen?:string)=>void,
   changes:Record<string,Profile>,update:(profile:Profile,followChanged?:boolean)=>void
 }
-const Session=createContext<SessionValue>({user:null,signIn:()=>{},explain:()=>{},refreshNotices:()=>{},changes:{},update:()=>{}})
+const Session=createContext<SessionValue>({user:null,policies:false,signIn:()=>{},explain:()=>{},refreshNotices:()=>{},changes:{},update:()=>{}})
 export const useSession=()=>useContext(Session)
 
-export function Icon({name}:{name:'heart'|'link'|'write'|'down'|'mic'|'arrow'|'back'|'close'|'stop'|'comment'|'sliders'|'home'|'bell'}){
+export function Icon({name}:{name:'heart'|'link'|'write'|'down'|'mic'|'arrow'|'back'|'close'|'stop'|'comment'|'sliders'|'home'|'bell'|'more'|'been'}){
   const paths={
+    more:'M5 12h.01M12 12h.01M19 12h.01',
+    been:'M11 17l2 2a1 1 0 1 0 3-3M14 14l2.5 2.5a1 1 0 1 0 3-3l-3.9-3.9a3 3 0 0 0-4.2 0l-.9.9a1 1 0 1 1-3-3l2.8-2.8a5.8 5.8 0 0 1 7.1-.9l.5.3a2 2 0 0 0 1.4.2L21 4M21 3l1 11h-2M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3M3 4h8',
     comment:'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9l-6 4v-4H3V6a2 2 0 0 1 2-2Z',
     sliders:'M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9M6 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M14 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0M8 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
     bell:'M6 10a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 16 6 10M10 21h4',
@@ -53,25 +57,43 @@ export function Write(){
   const {user,signIn}=useSession()
   return <button className="primary" onClick={()=>user?location.assign('/write'):signIn({kind:'write'})}><Icon name="write"/>write something</button>
 }
-export function Shell({initial,children}:{initial:Profile|null,children:React.ReactNode}){
+/** Starts the whole page again when it was made for someone else than the header says. */
+export function SameMember({id,children}:{id?:string,children:React.ReactNode}){
+  const {user}=useSession(),other=user?.id!==id
+  useEffect(()=>{if(other)location.reload()},[other])
+  return other?null:children
+}
+export function Shell({initial,policies=false,children}:{initial:Profile|null,policies?:boolean,children:React.ReactNode}){
   const path=usePathname()
   // Runs before any effect of the page, so its first request already carries the member.
   useLayoutEffect(()=>actAs(initial?.id),[initial?.id])
   useEffect(()=>visit(path),[path])
   const [unread,setUnread]=useState(0)
   const asked=useRef(0)
-  const refreshNotices=useCallback(()=>{
+  // What was read last, until the server knows it too.
+  const read=useRef<{member:string,at:string}|null>(null)
+  const refreshNotices=useCallback((seen?:string)=>{
     if(!initial?.id)return
+    if(seen)read.current={member:initial.id,at:seen}
     // Only the newest answer counts. A failed check keeps the last number.
     const id=++asked.current
-    api<{unread:number}>('/me/notifications/unread').then(r=>{if(id===asked.current)setUnread(r.unread)}).catch(()=>{})
+    void (async()=>{
+      const last=read.current
+      if(last?.member===initial.id){
+        // If this fails, the number stays honest and the next check tries again.
+        await api('/me/notifications/seen','POST',{as_of:last.at}).then(()=>{if(read.current===last)read.current=null},()=>{})
+      }
+      const r=await api<{unread:number}>('/me/notifications/unread')
+      if(id===asked.current)setUnread(r.unread)
+    })().catch(()=>{})
   },[initial?.id])
   useEffect(()=>{
     refreshNotices()
     const check=()=>{if(!document.hidden)refreshNotices()}
     const timer=setInterval(check,60000)
     document.addEventListener('visibilitychange',check)
-    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',check)}
+    window.addEventListener('online',check)
+    return ()=>{clearInterval(timer);window.removeEventListener('online',check);document.removeEventListener('visibilitychange',check)}
   },[refreshNotices,path])
   const [changes,setChanges]=useState<Record<string,Profile>>({})
   function update(person:Profile,followChanged=false){
@@ -97,7 +119,7 @@ export function Shell({initial,children}:{initial:Profile|null,children:React.Re
     try {await api('/auth/logout','POST');location.assign('/')}
     catch{setError('couldn’t log out. try again.')}
   }
-  return <Session.Provider value={{user:initial,signIn:setAction,explain:()=>setInfo(true),refreshNotices,changes,update}}>
+  return <Session.Provider value={{user:initial,policies,signIn:setAction,explain:()=>setInfo(true),refreshNotices,changes,update}}>
     <header><nav><Logo/>
       <div className="links">
         <Link className="home" href="/"><Icon name="home"/>home</Link>
@@ -117,9 +139,12 @@ export function Shell({initial,children}:{initial:Profile|null,children:React.Re
     {admin && <AdminPanel close={()=>setAdmin(false)}/>}
     {info && <Modal title="how it works" close={()=>setInfo(false)}>
       <p>Share something you lived through, in 80 to 5,000 characters. Everyone can read it. You can edit it for 30 minutes after publishing and delete it at any time.</p>
-      <p>Type it out or use the mic. We record timings and key categories like corrections, never the letters in the typing log. For speech we record how long you paused and how many words followed, never the audio. The post itself is public. Drafts stay in this browser.</p>
+      <p>Type it out or use the mic. We record timings and key categories like corrections, never the letters in the typing log. For speech we record how long you paused and how many words followed, never the audio. The post itself is public. Drafts are private and saved to your account.</p>
       <p>For you prioritizes recent posts by writers you follow. Appreciations help writers reach new readers. You can appreciate each writer once and undo it on their profile. Following only shows writers you follow.</p>
-      <p>Each post gets one score out of 5 for how naturally it was typed or spoken. It’s a signal, never proof of who wrote a story or whether it’s true.</p>
+      <p>“I’ve been there” tells a writer they’re not alone. They see how many people said it, never who. If you want, you can answer with your own story, and the two link to each other.</p>
+      <p>You can post a story anonymously. Then nobody sees your name on it or on your replies to it, and only you find it on your profile. You can’t add your name later. Administrators can look up the writer for a safety reason, and each time is recorded. If you allow it, Scarr may also share a story in other apps. That’s off unless you tick it.</p>
+      <p>Your posts get a private score out of 5 for how naturally they were typed or spoken. Only you see it. Writing without corrections costs nothing, and very short posts may not get one. It’s a signal from timing alone. It can’t tell whether AI was used, who wrote a story or whether it’s true.</p>
+      <PolicyLinks newTab/>
     </Modal>}
   </Session.Provider>
 }
@@ -163,6 +188,7 @@ export function Auth({action,close}:{action:Action,close:()=>void}){
         if(action.kind==='appreciate' && action.id!==user.id)await api('/accounts/'+action.id+'/appreciation','POST')
         if(action.kind==='bookmark')await api('/posts/'+action.id+'/bookmark','POST')
         if(action.kind==='like')await api('/posts/'+action.id+'/like','POST')
+        if(action.kind==='been'){await api('/posts/'+action.id+'/been','POST');inviteAfterSignIn(action.id)}
         if(action.kind==='follow' && action.username!==user.username)await api('/users/'+action.username+'/follow',action.remove?'DELETE':'POST')
       }catch(e){
         // They are signed in. If the post or writer is gone, trying again can never work.
@@ -181,6 +207,6 @@ export function Auth({action,close}:{action:Action,close:()=>void}){
       else location.reload()
   }
   const hint=action.kind==='bookmark'?'to save this post privately':action.kind==='appreciate'?'to appreciate this writer':action.kind==='comment'?(action.reply?'to reply':'to write a comment'):action.kind==='follow'?(action.remove?'to unfollow @':'to follow @')+action.username:
-    action.kind==='like'?'to like this post':action.kind==='resume'?(action.switched?'a different account is signed in now. sign in with the account that wrote this to go on.':'your session expired. sign in to keep writing.'):action.kind==='write'?'to write something':''
+    action.kind==='like'?'to like this post':action.kind==='been'?'to say you’ve been there':action.kind==='resume'?(action.switched?'a different account is signed in now. sign in with the account that wrote this to go on.':'your session expired. sign in to keep writing.'):action.kind==='write'?'to write something':''
   return <AccountForm signup={action.kind==='signup'} resume={action.kind==='resume'} hint={hint} complete={complete} close={close}/>
 }

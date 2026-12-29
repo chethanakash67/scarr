@@ -9,10 +9,10 @@ import {Icon,Write,useSession} from './shell'
 import {Story} from './timeline'
 import {arrived,keep,keepScroll,latest,restored} from './restore'
 
-type Reply={id:string,body:string,created_at:string,post_id:string,excerpt:string,username:string,display_name:string|null,is_reply?:boolean,reply_to_username?:string|null}
-type PageData=Partial<Feed> & {replies?:Reply[]}
+type Reply={id:string,body:string,created_at:string,post_id:string,excerpt:string,username:string|null,by_author?:boolean,display_name:string|null,is_reply?:boolean,reply_to_username?:string|null}
+type PageData=Partial<Feed> & {replies?:Reply[],totals?:{stories:number,likes:number,been:number,comments:number}}
 type Metrics={likes:number,comments:number,words:number,posts:number,daily:{date:string,count:number}[]}
-const views={posts:'Posts',top:'Most liked',replies:'Replies',saved:'Saved',insights:'Insights'}
+const views={posts:'Posts',top:'Most liked',replies:'Replies',anonymous:'Anonymous',saved:'Saved',insights:'Insights'}
 type View=keyof typeof views
 // The Replies tab has two lists for its owner: answers from others and their own comments.
 type Listed=Exclude<View,'insights'>|'received'
@@ -88,8 +88,9 @@ function Insights(){
 function ReplyItem({reply:r,received}:{reply:Reply,received:boolean}){
   // Name the person who was answered. If they can’t be shown, say whose post it is.
   const to=!received && r.reply_to_username
+  const about=received?'The author of an anonymous story replied to you':r.by_author?'On your anonymous story, as Anonymous':(r.is_reply?'Reply':'Comment')+' on an anonymous story'
   return <article className="replyItem">
-    <div className="row"><Link href={'/u/'+(to||r.username)}>{received?<>{r.display_name} @{r.username} replied to you</>:to?'Reply to @'+to:(r.is_reply?'Reply':'Comment')+' on @'+r.username+'’s post'}</Link>
+    <div className="row">{!to && !r.username?<b>{about}</b>:<Link href={'/u/'+(to||r.username)}>{received?<>{r.display_name} @{r.username} replied to you</>:to?'Reply to @'+to:(r.is_reply?'Reply':'Comment')+' on @'+r.username+'’s post'}</Link>}
       {received && <time dateTime={r.created_at}>{date(r.created_at)}</time>}</div>
     <Link className="replyLink" href={'/post/'+r.post_id+'#comment-'+r.id}>
       <blockquote dir="auto">{received && <small>Your comment</small>}{r.excerpt}</blockquote>
@@ -115,7 +116,7 @@ function Collection({p,initial,view,own}:{p:Profile,initial:Feed,view:Listed,own
   const [loading,setLoading]=useState(!start && view!=='posts')
   const [error,setError]=useState('')
   const request=useRef(0)
-  const endpoint=view==='received'?'/me/replies':view==='replies'?'/accounts/'+p.id+'/replies':view==='saved'?'/me/bookmarks':'/users/'+p.username
+  const endpoint=view==='received'?'/me/replies':view==='replies'?'/accounts/'+p.id+'/replies':view==='saved'?'/me/bookmarks':view==='anonymous'?'/me/anonymous':'/users/'+p.username
   const url=endpoint+'?sort='+(view==='top'?'top':'latest')+'&q='+encodeURIComponent(q)
   // The address and version the visible page came from. A restored page needs no request.
   const current=useRef(start?url+'#0':'')
@@ -158,25 +159,27 @@ function Collection({p,initial,view,own}:{p:Profile,initial:Feed,view:Listed,own
     finally{if(id===request.current)setLoading(false)}
   }
   const empty=!page.posts?.length && !page.replies?.length
-  const intro=view==='saved'?'Save a post to read it here later.':view==='received'?'No one has replied to your comments yet.':view==='replies'?(own?'You haven’t commented yet.':'No replies yet.'):
+  const intro=view==='anonymous'?'Stories you publish anonymously show up here, only for you.':view==='saved'?'Save a post to read it here later.':view==='received'?'No one has replied to your comments yet.':view==='replies'?(own?'You haven’t commented yet.':'No replies yet.'):
     own?'Share your first story':'No posts yet.'
   return <>
     <div className="collectionTools">
       <label><Glyph name="search"/><input type="search" maxLength={100} aria-label="Search this section"
-        placeholder={view==='received'||view==='replies'?'Search replies':view==='saved'?'Search saved posts':'Search posts'}
+        placeholder={view==='received'||view==='replies'?'Search replies':view==='saved'?'Search saved posts':view==='anonymous'?'Search your anonymous stories':'Search posts'}
         value={input} onChange={e=>setInput(e.target.value)}/></label>
-      {own && (view==='posts'||view==='top') && <Write/>}
+      {own && (view==='posts'||view==='top'||view==='anonymous') && <Write/>}
     </div>
+    {!!page.totals?.stories && <p className="hiddenTotals">{([['stories','story','stories'],['likes','like','likes'],['been','been there','been there'],['comments','comment','comments']] as const).map(([key,one,many])=>
+      <span key={key}><b>{page.totals![key]}</b> {page.totals![key]===1?one:many}</span>)}</p>}
     {page.posts?.map(post=><Story key={post.id} post={post}
       onPin={view==='posts'?()=>refresh(n=>n+1):undefined}
       onUnsave={view==='saved'?()=>setPage(prev=>({...prev,posts:prev.posts?.filter(item=>item.id!==post.id)})):undefined}/>)}
     {page.replies?.map(r=><ReplyItem key={r.id} reply={r} received={view==='received'}/>)}
     {error && <p role="alert">{error} <button onClick={()=>refresh(n=>n+1)}>Retry</button></p>}
     {!loading && !error && empty && !page.next_cursor && <div className="panel emptyWriter">
-      <Glyph size={28} name={q?'search':view==='saved'?'saved':view==='replies'||view==='received'?'chat':'page'}/>
+      <Glyph size={28} name={q?'search':view==='saved'?'saved':view==='anonymous'?'lock':view==='replies'||view==='received'?'chat':'page'}/>
       <h3>{q?'No results for “'+q+'”':intro}</h3>
       {q?<button onClick={()=>setInput('')}>Clear search</button>:view==='saved'?<Link href="/">Browse the feed</Link>:
-        own && view!=='replies' && view!=='received' && <p>Once you publish, you can pin up to three posts here.</p>}
+        view==='anonymous'?<p>To write one, tick “Post anonymously” before you publish.</p>:own && view!=='replies' && view!=='received' && <p>Once you publish, you can pin up to three posts here.</p>}
     </div>}
     {loading?<p role="status" className="muted">Loading…</p>:page.next_cursor &&
       <footer><button onClick={loadMore}>Load more <Icon name="down"/></button></footer>}
@@ -195,7 +198,7 @@ export function WriterPage({initial}:{initial:Feed}){
   const listed:Listed|null=view==='insights'?null:view==='replies' && own && !sent?'received':view
   const edit=own?setEditing:undefined
   const available=(Object.keys(views) as View[]).filter(key=>own || key==='posts' || key==='top' || (key==='replies' && p.show_replies))
-  const isPrivate=(key:View)=>key==='saved'||key==='insights'||(key==='replies' && !p.show_replies)
+  const isPrivate=(key:View)=>key==='saved'||key==='insights'||key==='anonymous'||(key==='replies' && !p.show_replies)
   return <>
     <ProfileCard profile={p} onEdit={()=>setEditing('intro')} onPosts={()=>setView('posts')}/>
     {p.blocked_by_me?<div className="panel emptyWriter"><Glyph size={28} name="lock"/><h3>You blocked @{p.username}</h3>
@@ -205,7 +208,7 @@ export function WriterPage({initial}:{initial:Feed}){
       <div id="writing">
         <div className="viewTabs" role="group" aria-label="Profile sections">
           {available.map(key=><button key={key} aria-pressed={key===view} onClick={()=>setView(key)}>
-            <Glyph name={key==='saved'?'saved':key==='insights'?'stats':key==='replies'?'chat':key==='top'?'trend':'page'}/>
+            <Glyph name={key==='saved'?'saved':key==='anonymous'?'lock':key==='insights'?'stats':key==='replies'?'chat':key==='top'?'trend':'page'}/>
             {views[key]}
           </button>)}
         </div>
@@ -214,7 +217,7 @@ export function WriterPage({initial}:{initial:Feed}){
           <button aria-pressed={sent} onClick={()=>setSent(true)}>Your comments</button>
         </div>}
         {(isPrivate(view) || listed==='received') && <div className="privateLabel"><Glyph name="lock" size={14}/>
-          {listed==='replies'?'Only you see this list. Comments on posts are public.':'Only you can see this section.'}</div>}
+          {listed==='replies'?'Only you see this list. Comments on posts are public.':view==='anonymous'?'My anonymous stories. Only you can see this section. Everyone else sees these stories without your name.':'Only you can see this section.'}</div>}
         {!listed?<Insights/>:<Collection key={listed} view={listed} p={p} initial={initial} own={own}/>}
       </div>
     </div>}

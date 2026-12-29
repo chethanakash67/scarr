@@ -7,8 +7,7 @@
 .finder button{flex:none;width:auto;margin:0;padding:0 4px;font-weight:600;min-height:42px}
 .found{display:flex;align-items:center;gap:12px;color:var(--quiet);font-size:14px;margin:0 2px 12px;overflow-wrap:anywhere}
 .found button{font-weight:600;flex-shrink:0}
-.report,.memberSafety>button{color:var(--quiet);font-size:13px}
-.memberSafety{display:flex;gap:18px;margin-top:8px}
+.report{color:var(--quiet);font-size:13px}
 .blockedRow{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0}
 .blockedRow a{display:flex;align-items:center;gap:10px;min-width:0;color:var(--ink);font-weight:600;overflow-wrap:anywhere}
 .blockedRow small{display:block;font:12px/1.45 system-ui}
@@ -49,6 +48,7 @@ dialog{font-family:system-ui;font-size:16px;color:var(--ink)}
 .tagRow [aria-pressed=true],.tagRow [aria-pressed=true]:hover:not(:disabled){background:var(--accent);border-color:var(--accent);color:#fffefa}
 .tagRow .addTag{border-style:dashed;border-color:#d3a48d;color:var(--accent);font-weight:600}
 .tagRow .chosenTag{position:relative;padding:0 24px;background:var(--faint);border-color:#e5bfa9;color:var(--strong);font-weight:600}
+.keptTag{padding:8px 14px;border:1px solid #e5bfa9;border-radius:99px;background:var(--faint);color:var(--strong);font-weight:600;font-size:14px}
 .chosenTag span{display:block;transition:transform .15s}
 .chosenTag svg{position:absolute;right:9px;top:50%;width:18px;height:18px;margin-top:-9px;padding:2px;border-radius:50%;background:var(--accent);fill:none;stroke:#fffefa;stroke-width:1.8;stroke-linecap:round;opacity:0;transform:scale(.6);transition:opacity .15s,transform .15s}
 .chosenTag:hover span,.chosenTag:focus-visible span{transform:translateX(-10px)}

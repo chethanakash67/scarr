@@ -3,53 +3,192 @@ import Link from 'next/link'
 import {useEffect,useRef,useState} from 'react'
 import {api,type User} from './model'
 import {DeleteAccount,Initial} from './community'
+import {Menu} from './menu'
+import {called} from './anonymous'
+import {Decide,deleteComment,hideStory,restoreAccount,seeWriter,showStory,suspendAccount,type Decision} from './moderation'
 import {Modal} from './shell'
 import {reasons} from './safety'
 
-type Member=User & {email:string,created_at:string,suspended:boolean,is_admin:boolean,post_count:number}
+type Member=User & {email:string,created_at:string,suspended:boolean,is_admin:boolean,post_count:number,delete_after:string|null}
+/** Who wrote an anonymous story. Shown only after giving a reason, until the panel is closed. */
+type Writer={id:string,username:string,display_name:string|null,created_at:string,suspended:boolean,is_admin:boolean,report_count:number}
+type Shareable={id:string,body:string,credit:string,share_at:string,share_ended_at:string|null}
 type Summary={members:number,new_members:number,suspended:number,posts:number,new_posts:number,comments:number,reports?:number}
-type Item={id:string,reason:string,details:string,created_at:string,post_id:string|null,comment_id:string|null,username:string,reporter:string|null,excerpt:string|null}
+type Status='pending'|'reviewing'|'resolved'|'dismissed'
+type Item={id:string,reason:string,details:string,created_at:string,resolved_at:string|null,post_id:string|null,comment_id:string|null,status:Status,
+  // All null when it is about the writer of an anonymous story.
+  anonymous:boolean,user_id:string|null,username:string|null,display_name:string|null,joined_at:string,suspended:boolean,is_admin:boolean,post_count:number,report_count:number,action_count:number,
+  hidden:boolean,gone:boolean,reporter:string|null,excerpt:string|null}
+type Hidden={id:string,hidden_at:string,created_at:string,excerpt:string,username:string|null,reason:string|null}
+type Entry={id:string,admin_name:string,action:string,target_name:string,reason:string,previous:Record<string,unknown>,created_at:string}
+const day=(at:string)=>new Date(at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})
+const moment=(at:string)=>new Date(at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})
+const statuses:Record<Status,string>={pending:'Pending',reviewing:'Under review',resolved:'Resolved',dismissed:'Dismissed'}
+const people=(n:number,one:string,many=one+'s')=>n+' '+(n===1?one:many)
+
+/** Loads a list page by page. An answer that arrives late never replaces a newer one. */
+function usePages<T extends {id:string}>(path:string,key:string){
+  const [items,setItems]=useState<T[]|null>(null)
+  const [cursor,setCursor]=useState<string|null>(null)
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const request=useRef(0)
+  async function load(next:string|null=null){
+    const id=++request.current
+    setBusy(true);setError('')
+    try{
+      const page=await api<Record<string,T[]> & {next_cursor:string|null}>(path+(next?(path.includes('?')?'&':'?')+'cursor='+encodeURIComponent(next):''))
+      if(id!==request.current)return
+      setItems(old=>next?[...old??[],...page[key].filter(x=>!old?.some(y=>y.id===x.id))]:page[key]);setCursor(page.next_cursor)
+    }catch(e){if(id===request.current)setError((e as Error).message)}
+    finally{if(id===request.current)setBusy(false)}
+  }
+  useEffect(()=>{setItems(null);setCursor(null);void load()},[path])
+  const foot=<>
+    {!items && !error && <p role="status">loading…</p>}
+    {error && <p role="alert">{error} <button onClick={()=>load()}>try again</button></p>}
+    {cursor && !error && <button disabled={busy} onClick={()=>load(cursor)}>{busy?'loading…':'load more'}</button>}
+  </>
+  return {items,load,foot}
+}
+function useSearch(){
+  const [input,setInput]=useState(''),[q,setQuery]=useState('')
+  useEffect(()=>{const timer=setTimeout(()=>setQuery(input.trim()),280);return ()=>clearTimeout(timer)},[input])
+  return {input,setInput,q}
+}
+
+function useWriters(){
+  const [writers,setWriters]=useState<Record<string,Writer>>({})
+  const [asking,look]=useState<string|null>(null)
+  return {writers,look,dialog:asking && <Decide decision={seeWriter(asking)} close={()=>look(null)} done={found=>{
+    if(found)setWriters(old=>({...old,[asking]:found as Writer}))
+    look(null)
+  }}/>}
+}
+function FoundWriter({writer:w}:{writer:Writer}){
+  return <p className="foundWriter">Written by <b>@{w.username}</b>{w.display_name && ' ('+w.display_name+')'}. Joined {day(w.created_at)}, reported {people(w.report_count,'time')}{w.suspended && ', suspended now'}. Keep this to yourself.</p>
+}
 
 function Reports({close,changed}:{close:()=>void,changed:()=>void}){
-  const [items,setItems]=useState<Item[]|null>(null)
+  const [status,setStatus]=useState<Status>('pending')
+  const {input,setInput,q}=useSearch()
+  const {items,load,foot}=usePages<Item>('/admin/reports?'+new URLSearchParams({status,q}),'reports')
+  const [decision,setDecision]=useState<Decision|null>(null)
+  const {writers,look,dialog}=useWriters()
   const [busy,setBusy]=useState(false)
-  const [error,setError]=useState('')
   const [note,setNote]=useState('')
-  const asOf=useRef<string>(undefined)
-  async function load(){
-    setError('')
-    try{
-      const list=await api<{reports:Item[],as_of:string}>('/admin/reports')
-      asOf.current=list.as_of;setItems(list.reports)
-    }catch(e){setError((e as Error).message)}
+  const refresh=()=>{void load();changed()}
+  // A decision covers the open reports about the same thing in this list, and names each of them.
+  // One that is not listed here has not been read, so it stays open.
+  const about=(r:Item)=>r.comment_id??r.post_id??r.user_id
+  const together=(r:Item)=>[r,...(items??[]).filter(x=>x.id!==r.id && about(x)===about(r) && (x.status==='pending' || x.status==='reviewing'))].slice(0,200)
+  const seen=(r:Item)=>together(r).map(({id,status})=>({id,status}))
+  async function start(item:Item){
+    setBusy(true);setNote('')
+    try{await api('/admin/reports/'+item.id+'/status','POST',{status:'reviewing',seen:seen(item)})}
+    catch(e){setNote((e as Error).message+' The list is up to date now.')}
+    refresh();setBusy(false)
   }
-  useEffect(()=>{void load()},[])
-  async function finish(item:Item){
-    setBusy(true);setError('');setNote('')
-    // Only what this list showed is closed. A complaint that came in since stays open.
-    try{await api('/admin/reports/'+item.id+'/close','POST',{as_of:asOf.current});await load();changed()}
-    catch(e){
-      if((e as {status?:number}).status===404){await load();changed();setNote('That report was already handled. The list is up to date now.')}
-      else setError((e as Error).message)
-    }
-    finally{setBusy(false)}
-  }
+  const account=(u:Pick<Writer,'id'|'username'|'is_admin'|'suspended'>|null)=>u && !u.is_admin && (u.suspended?{label:'Restore account',onSelect:()=>setDecision(restoreAccount(u.id,u.username))}:
+    {label:'Suspend account',danger:true,onSelect:()=>setDecision(suspendAccount(u.id,u.username))})
+  const settle=(r:Item,next:'resolved'|'dismissed'):Decision=>{const n=together(r).length-1,also=n?' This also closes '+(n===1?'the other report':'the '+n+' other reports')+' about the same thing in this list.':'';return {method:'POST',path:'/admin/reports/'+r.id+'/status',data:{status:next,seen:seen(r)},
+    title:next==='resolved'?'Mark as resolved?':'Dismiss this report?',action:next==='resolved'?'Mark as resolved':'Dismiss report',
+    text:next==='resolved'?'Use this once you have dealt with it.'+also:'Use this when nothing is wrong. Nothing happens to '+(r.username?'@'+r.username:'the writer')+'.'+also}}
   return <>
+    <div className="adminFilters" role="group" aria-label="Report status">{Object.entries(statuses).map(([key,name])=>
+      <button key={key} aria-pressed={key===status} onClick={()=>{setNote('');setStatus(key as Status)}}>{name}</button>)}</div>
+    <input type="search" aria-label="Search reports" placeholder="Search people or words" maxLength={100} value={input} onChange={e=>setInput(e.target.value)}/>
     {note && <p role="status">{note}</p>}
-    {items?.map(r=><div className="reportRow" key={r.id}>
+    {items?.map(r=>{const writer=r.anonymous && r.post_id?writers[r.post_id]:undefined;return <div className="reportRow" key={r.id}>
       <b>{reasons[r.reason]??r.reason}</b>
-      <small>{r.comment_id?'Comment':r.post_id?'Post':'Profile'} by @{r.username} · reported by {r.reporter?'@'+r.reporter:'a deleted account'} · {new Date(r.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</small>
+      <small>{r.comment_id?'Comment':r.post_id?'Story':'Profile'} by {called(r.username)} · reported by {r.reporter?'@'+r.reporter:'a deleted account'} · {day(r.created_at)}</small>
       {r.excerpt && <blockquote dir="auto">{r.excerpt}</blockquote>}
       {r.details && <p dir="auto">“{r.details}”</p>}
-      {/* A plain link, so the browser announces a new comment even on the post that is already open. */}
-      <div><a href={r.post_id?'/post/'+r.post_id+(r.comment_id?'#comment-'+r.comment_id:''):'/u/'+r.username} onClick={close}>Open</a>
-        <button disabled={busy} onClick={()=>finish(r)}>Mark as handled</button></div>
+      {writer && <FoundWriter writer={writer}/>}
+      <small>{r.username?<>@{r.username}: joined {day(r.joined_at)}, {people(r.post_count,'story','stories')}, reported {people(r.report_count,'time')}, {people(r.action_count,'past action')}{r.suspended && ', suspended now'}</>:'Posted anonymously'}{r.hidden && ' · this story is hidden'}{r.gone && ' · deleted since'}</small>
+      <div>
+        {/* A plain link, so the browser announces a new comment even on the post that is already open. */}
+        {!r.hidden && !r.gone && <a href={r.post_id?'/post/'+r.post_id+(r.comment_id?'#comment-'+r.comment_id:''):'/u/'+r.username} onClick={close}>Open</a>}
+        {r.status==='pending' && <button disabled={busy} onClick={()=>start(r)}>Start review</button>}
+        {(r.status==='pending' || r.status==='reviewing') && <><button disabled={busy} onClick={()=>setDecision(settle(r,'resolved'))}>Resolve</button>
+          <button disabled={busy} onClick={()=>setDecision(settle(r,'dismissed'))}>Dismiss</button></>}
+        <Menu label={'More actions for this report about '+called(r.username)} items={[
+          !!r.post_id && !r.comment_id && !r.hidden && !r.gone && {label:'Hide story',onSelect:()=>setDecision(hideStory(r.post_id!,r.username))},
+          r.hidden && !r.comment_id && {label:'Restore story',onSelect:()=>setDecision(showStory(r.post_id!,r.username))},
+          !!r.comment_id && !r.gone && {label:'Delete comment',danger:true,onSelect:()=>setDecision(deleteComment(r.post_id!,r.comment_id!,r.username))},
+          r.anonymous && !writer && {label:'See who wrote it',onSelect:()=>look(r.post_id)},
+          account(writer??(r.user_id && r.username?{id:r.user_id,username:r.username,is_admin:r.is_admin,suspended:r.suspended}:null))]}/>
+      </div>
+    </div>})}
+    {items?.length===0 && <p>{q?'No reports match.':'No '+statuses[status].toLowerCase()+' reports.'}</p>}
+    {foot}
+    {dialog}
+    {decision && <Decide decision={decision} close={()=>setDecision(null)} done={()=>{setDecision(null);refresh()}}/>}
+  </>
+}
+function HiddenStories(){
+  const {items,load,foot}=usePages<Hidden>('/admin/hidden','stories')
+  const {writers,look,dialog}=useWriters()
+  const [decision,setDecision]=useState<Decision|null>(null)
+  return <>
+    {items?.map(s=><div className="reportRow" key={s.id}>
+      <b>{called(s.username)}</b><small>Written {day(s.created_at)} · hidden {day(s.hidden_at)}</small>
+      <blockquote dir="auto">{s.excerpt}</blockquote>
+      {s.reason && <p dir="auto">Reason: {s.reason}</p>}
+      <div><button onClick={()=>setDecision(showStory(s.id,s.username))}>Restore story</button>{!s.username && !writers[s.id] && <button onClick={()=>look(s.id)}>See who wrote it</button>}</div>
+      {writers[s.id] && <FoundWriter writer={writers[s.id]}/>}
     </div>)}
-    {items?.length===0 && <p>No open reports.</p>}
-    {items?.length===50 && <p className="muted">Showing the 50 oldest. More appear as you handle these.</p>}
-    {!items && !error && <p role="status">loading…</p>}
-    {error && <p role="alert">{error} <button onClick={load}>try again</button></p>}
-    <p className="muted">Open a post to delete it or a comment on it. Its report then closes by itself.</p>
+    {dialog}
+    {items?.length===0 && <p>No hidden stories. You can hide one from its three-dot menu.</p>}
+    {foot}
+    {decision && <Decide decision={decision} close={()=>setDecision(null)} done={()=>{setDecision(null);void load()}}/>}
+  </>
+}
+/** Stories whose writers let Scarr show them elsewhere. */
+function Shareables({close}:{close:()=>void}){
+  const [state,setState]=useState<'allowed'|'stopped'>('allowed')
+  const {items,foot}=usePages<Shareable>('/admin/shareable?state='+state,'stories')
+  const [copied,setCopied]=useState('')
+  async function copy(s:Shareable){
+    const text=s.body+'\n\n— '+s.credit+', on Scarr\n'+location.origin+'/post/'+s.id
+    try{await navigator.clipboard.writeText(text);setCopied(s.id);setTimeout(()=>setCopied(''),2500)}
+    catch{window.prompt('Copy this',text)}
+  }
+  return <>
+    <div className="adminFilters" role="group" aria-label="Permission">{([['allowed','Allowed'],['stopped','Turned off']] as const).map(([key,name])=>
+      <button key={key} aria-pressed={key===state} onClick={()=>setState(key)}>{name}</button>)}</div>
+    <p className="muted">{state==='allowed'?'These writers let Scarr share their story in other apps. Always use the credit shown. Check here again before you post one.':'These writers changed their mind. Don’t share these, and take down what you can.'}</p>
+    {items?.map(s=><div className="reportRow" key={s.id}>
+      <b dir="auto">{s.credit}</b><small>{s.share_ended_at?'Turned off '+day(s.share_ended_at):'Allowed '+day(s.share_at)}</small>
+      <blockquote dir="auto">{[...s.body].length>280?[...s.body].slice(0,280).join('')+'…':s.body}</blockquote>
+      <div><a href={'/post/'+s.id} onClick={close}>Open</a>{state==='allowed' && <button onClick={()=>copy(s)}>{copied===s.id?'Copied':'Copy story and credit'}</button>}</div>
+    </div>)}
+    {items?.length===0 && <p>{state==='allowed'?'No stories yet. Writers can allow this when they publish, or later on their own story.':'Nobody has turned it off.'}</p>}
+    {foot}
+  </>
+}
+const did:Record<string,string>={see_writer:'looked up who wrote a story by',hide_story:'hid a story by',restore_story:'restored a story by',delete_story:'deleted a story by',delete_comment:'deleted a comment by',
+  suspend_account:'suspended',restore_account:'restored',delete_account:'deleted the account of',
+  report_reviewing:'started reviewing a report about',report_resolved:'resolved a report about',report_dismissed:'dismissed a report about'}
+function before({previous:p}:Entry){
+  if(typeof p.status==='string')return statuses[p.status as Status]??p.status
+  if(typeof p.hidden==='boolean')return p.hidden?'hidden':'visible'
+  if(p.visible)return 'visible'
+  if(typeof p.suspended==='boolean')return (p.suspended?'suspended':'active')+(typeof p.posts==='number'?', '+people(p.posts,'story','stories'):'')
+  return ''
+}
+function History(){
+  const {input,setInput,q}=useSearch()
+  const {items,foot}=usePages<Entry>('/admin/history?'+new URLSearchParams({q}),'actions')
+  return <>
+    <input type="search" aria-label="Search history" placeholder="Search people or reasons" maxLength={100} value={input} onChange={e=>setInput(e.target.value)}/>
+    {items?.map(e=><div className="reportRow" key={e.id}>
+      <span><b>@{e.admin_name}</b> {did[e.action]??e.action} <b>{e.target_name==='Anonymous'?e.target_name:'@'+e.target_name}</b></span>
+      <small>{moment(e.created_at)}{before(e) && ' · before: '+before(e).toLowerCase()}</small>
+      {e.reason && <p dir="auto">“{e.reason}”</p>}
+    </div>)}
+    {items?.length===0 && <p>{q?'Nothing matches.':'Nothing yet. Every moderation action is listed here.'}</p>}
+    {foot}
   </>
 }
 
@@ -62,7 +201,8 @@ export function AdminPanel({close}:{close:()=>void}){
   const [busy,setBusy]=useState(true)
   const [error,setError]=useState('')
   const [removing,setRemoving]=useState<Member|null>(null)
-  const [reports,setReports]=useState(false)
+  const [tab,setTab]=useState<'members'|'reports'|'hidden'|'sharing'|'history'>('members')
+  const [decision,setDecision]=useState<Decision|null>(null)
   const request=useRef(0)
   function count(){api<Summary>('/admin/summary').then(setTotals).catch(()=>{})}
   async function load(next:string|null){
@@ -82,16 +222,6 @@ export function AdminPanel({close}:{close:()=>void}){
     return ()=>clearTimeout(timer)
   },[input])
   useEffect(()=>{void load(null)},[q])
-  async function suspend(p:Member){
-    if(!p.suspended && !confirm('Suspend @'+p.username+'? They will be signed out and cannot sign in until you restore them. Their posts stay up.'))return
-    setBusy(true);setError('')
-    try{
-      await api('/admin/users/'+p.id+'/suspension',p.suspended?'DELETE':'POST')
-      setPeople(old=>old.map(x=>x.id===p.id?{...x,suspended:!p.suspended}:x))
-      count()
-    }catch(e){setError((e as Error).message)}
-    finally{setBusy(false)}
-  }
   if(removing)return <DeleteAccount person={removing} close={()=>setRemoving(null)} done={()=>{
     setPeople(old=>old.filter(x=>x.id!==removing.id));setRemoving(null);count()
   }}/>
@@ -103,29 +233,30 @@ export function AdminPanel({close}:{close:()=>void}){
         <div><b>{totals.comments}</b>comments<small>{totals.suspended} suspended</small></div>
       </div>}
       <div className="adminTabs" role="group" aria-label="Admin sections">
-        <button aria-pressed={!reports} onClick={()=>setReports(false)}>Members</button>
-        <button aria-pressed={reports} onClick={()=>setReports(true)}>Reports{totals?.reports?' ('+totals.reports+')':''}</button>
+        {([['members','Members'],['reports','Reports'+(totals?.reports?' ('+totals.reports+')':'')],['hidden','Hidden'],['sharing','Shareable'],['history','History']] as const).map(([key,name])=>
+          <button key={key} aria-pressed={key===tab} onClick={()=>setTab(key)}>{name}</button>)}
       </div>
-      {reports?<Reports close={close} changed={count}/>:<>
+      {tab==='reports'?<Reports close={close} changed={count}/>:tab==='hidden'?<HiddenStories/>:tab==='sharing'?<Shareables close={close}/>:tab==='history'?<History/>:<>
       <input type="search" aria-label="Search members" placeholder="Search name, username or email" maxLength={100}
         value={input} onChange={e=>setInput(e.target.value)}/>
       {error && <p role="alert">{error}</p>}
       {people.map(p=><div className="adminRow" key={p.id}>
         <Link href={'/u/'+p.username} onClick={close}><Initial name={p.display_name||p.username} id={p.id} version={p.avatar_version}/>
-          <span>{p.display_name||'@'+p.username}{p.is_admin && <em>admin</em>}{p.suspended && <em className="off">suspended</em>}
+          <span>{p.display_name||'@'+p.username}{p.is_admin && <em>admin</em>}{p.suspended && <em className="off">suspended</em>}{p.delete_after && <em className="off">leaving {day(p.delete_after)}</em>}
             <small>@{p.username} · {p.email}</small>
             <small>{p.post_count} {p.post_count===1?'post':'posts'} · joined {new Date(p.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</small>
           </span></Link>
         <div>
-          {!p.is_admin && <button disabled={busy} aria-label={(p.suspended?'Restore @':'Suspend @')+p.username} onClick={()=>suspend(p)}>{p.suspended?'Restore':'Suspend'}</button>}
+          {!p.is_admin && <button disabled={busy} aria-label={(p.suspended?'Restore @':'Suspend @')+p.username} onClick={()=>setDecision((p.suspended?restoreAccount:suspendAccount)(p.id,p.username))}>{p.suspended?'Restore':'Suspend'}</button>}
           <button className="removeUser" disabled={busy} aria-label={'Delete @'+p.username} onClick={()=>setRemoving(p)}>Delete</button>
         </div>
       </div>)}
       {!people.length && !busy && !error && <p>No members found.</p>}
       {busy && <p role="status">loading…</p>}
       {(cursor || error) && <button disabled={busy} onClick={()=>load(error?null:cursor)}>{error?'try again':'load more'}</button>}
-      <p className="muted">To remove a post or a comment, open it and choose delete.</p>
+      <p className="muted">To hide or delete a story, open it and use its three-dot menu.</p>
       </>}
     </div>
+    {decision && <Decide decision={decision} close={()=>setDecision(null)} done={()=>{setDecision(null);void load(null);count()}}/>}
   </Modal>
 }

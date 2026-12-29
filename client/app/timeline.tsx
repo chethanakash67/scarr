@@ -1,7 +1,12 @@
 'use client'
 import {TagLinks} from './finder'
-import {Report} from './safety'
+import {ReportDialog} from './safety'
+import {Menu} from './menu'
+import {Decide,deleteStory,hideStory,type Decision} from './moderation'
+import {AnswerTo,Invitation,invitedNow,useBeen} from './connected'
 import {Glyph} from './profile-art'
+import {NoFace,nameless,storyBy} from './anonymous'
+import {useSharing} from './sharing'
 import {Comments} from './comments'
 import {Follow,Initial} from './community'
 import Link from 'next/link'
@@ -41,12 +46,20 @@ export function Story({post:given,single=false,onPin,onUnsave}:{post:Post,single
   const [copied,setCopied]=useState(false)
   const [confirm,setConfirm]=useState(false)
   const [error,setError]=useState('')
+  const [reporting,setReporting]=useState(false)
+  const [decision,setDecision]=useState<Decision|null>(null)
+  const been=useBeen(post,e=>{
+    if((e as {status?:number}).status===401)signIn({kind:'been',id:post.id})
+    else setError(e.message)
+  })
   // Choosing Home or a tab again brings newer numbers for posts already on the page.
   const [from,setFrom]=useState(given)
   if(from!==given){
     setFrom(given);setEdited({});setLiked(given.liked_by_me);setCount(given.like_count)
     setSaved(given.bookmarked);setCommentCount(given.comment_count)
   }
+  useEffect(()=>been.reset(given),[given])
+  useEffect(()=>{if(user && invitedNow(given.id))been.ask()},[])
   useEffect(()=>{
     const left=Date.parse(given.editable_until??'')-Date.now()
     setEditable(left>0)
@@ -55,7 +68,9 @@ export function Story({post:given,single=false,onPin,onUnsave}:{post:Post,single
     const timer=setTimeout(()=>setEditable(false),left)
     return ()=>clearTimeout(timer)
   },[given.id,given.editable_until,user])
-  const canDelete=user?.is_admin || user?.id===post.user_id
+  const own=!!user && !!post.is_mine
+  const sharing=useSharing(given)
+  const removed=()=>single?location.assign('/'):location.reload()
   const path='/post/'+post.id
   const full=[...post.body]
   const preview=!single && full.length>600
@@ -91,7 +106,7 @@ export function Story({post:given,single=false,onPin,onUnsave}:{post:Post,single
   }
   async function remove(){
     setBusy(true)
-    try{await api('/posts/'+post.id,'DELETE');single?location.assign('/'):location.reload()}
+    try{await api('/posts/'+post.id,'DELETE');removed()}
     catch(e){
       setConfirm(false);setBusy(false)
       if((e as {status:number}).status===401)signIn({kind:'login'})
@@ -99,41 +114,52 @@ export function Story({post:given,single=false,onPin,onUnsave}:{post:Post,single
     }
   }
   function corrected(next:Edited){
-    const {body,tags,score,made,revision}=next
-    setEdited({body,tags,score,made,revision});note(post.id,{body,tags,score,made,revision});setEditing(false)
+    const {body,tags,score,made,revision,experience_type}=next
+    const change={body,tags,score,made,revision,experience_type}
+    setEdited(change);note(post.id,change);setEditing(false)
     // Lets Back and Forward show the new text on this page too.
     if(single)router.refresh()
   }
   return <article>
     {onPin && post.pinned_at && <div className="pinned"><Glyph name="pin" fill/>Pinned</div>}
     <div className="row byline">
-      <Link className="author" href={'/u/'+post.username}><Initial name={post.display_name||post.username} id={post.user_id} version={post.avatar_version}/>
+      {post.username && post.user_id?<><Link className="author" href={'/u/'+post.username}><Initial name={post.display_name||post.username} id={post.user_id} version={post.avatar_version}/>
         <span>{post.display_name}<small>@{post.username}</small></span></Link>
-      <Follow person={{id:post.user_id,username:post.username,followed_by_me:post.followed_by_me}}/>
+      <Follow person={{id:post.user_id,username:post.username,followed_by_me:post.followed_by_me}}/></>:
+        <span className="author"><NoFace/><span>{nameless}{own && <small>only you know it’s yours</small>}</span></span>}
+      <Menu label={'More options for '+storyBy(post.username)} items={[
+        onPin && own && {label:post.pinned_at?'Unpin from profile':'Pin to profile',disabled:busy,onSelect:()=>change('pin')},
+        editable && {label:'Edit',onSelect:()=>setEditing(true)},
+        own && post.is_anonymous && {label:'Write a follow-up',onSelect:()=>location.assign('/write?from='+post.id+'&anonymous=1')},
+        own && sharing.item,
+        own && {label:'Delete',danger:true,onSelect:()=>setConfirm(true)},
+        !own && {label:'Report story',onSelect:()=>user?setReporting(true):signIn({kind:'login'})},
+        !own && user?.is_admin && {label:'Hide story',onSelect:()=>setDecision(hideStory(post.id,post.username))},
+        !own && user?.is_admin && {label:'Delete story',danger:true,onSelect:()=>setDecision(deleteStory(post.id,post.username))}
+      ]}/>
     </div>
+    <AnswerTo related={post.related}/>
     <div  className="body" dir="auto">{single?post.body:<Link href={path}>{preview?full.slice(0,600).join('')+'…':post.body}{preview && <span className="more"> read more</span>}</Link>}</div>
-    <TagLinks tags={post.tags}/>
+    <TagLinks tags={post.tags} kind={post.experience_type}/>
     <div className="actions">
-      <button onClick={like} disabled={busy} aria-pressed={liked}><Icon name="heart"/>{liked?'liked':'like'} ({count})</button>
-      <button className="commentButton" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><Icon name="comment"/>comments ({comments})</button>
+      <button onClick={like} disabled={busy} aria-pressed={liked}><Icon name="heart"/><span className="word">{liked?'liked':'like'}</span> <span>({count})</span></button>
+      <button className="been" onClick={()=>user?been.toggle():signIn({kind:'been',id:post.id})} aria-pressed={own?undefined:been.been_by_me} disabled={own}
+        title={own?'Readers who have been there':undefined}><Icon name="been"/>{own?'been there':'I’ve been there'} ({been.been_count})</button>
+      <button className="commentButton" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><Icon name="comment"/><span className="word">comments</span> <span>({comments})</span></button>
       <button className={copied?"copied":undefined} onClick={copy} aria-label={copied?"copied":"copy link"}><Icon name="link"/><span>{copied?'copied!':'copy link'}</span></button>
       <button className="bookmark" aria-label={saved?'Remove from saved':'Save post'} title={saved?'Remove from saved':'Save post'}
         aria-pressed={saved} onClick={()=>change('bookmark')} disabled={busy}><Glyph name="saved" fill={saved}/><span>{saved?'Saved':'Save'}</span></button>
-      <span className="score">{made[post.made]}: <b>{post.score.toFixed(2)}</b> / 5</span>
+      <span className="score">{made[post.made]}{own && <span title="Only you can see this">{post.score===null?' · not enough to score yet':<>: <b>{post.score.toFixed(2)}</b> / 5 · only you</>}</span>}</span>
     </div>
-    {(canDelete || (single && user?.id!==post.user_id)) && <div className="row note">
-      {onPin && user?.id===post.user_id && <button className="pinButton" disabled={busy} onClick={()=>change('pin')}>
-        <Glyph name="pin"/>{post.pinned_at?'Unpin':'Pin to profile'}
-      </button>}
-      {editable && <button className="editButton" onClick={()=>setEditing(true)}>edit</button>}
-      {canDelete && <button onClick={()=>setConfirm(true)}>delete</button>}
-      {single && user?.id!==post.user_id && <Report kind="post" id={post.id}/>}
-    </div>}
+    {own && sharing.line}
+    {been.invite && <Invitation id={post.id} later={been.later}/>}
+    {decision && <Decide decision={decision} close={()=>setDecision(null)} done={removed}/>}
+    {reporting && <ReportDialog kind="post" id={post.id} close={()=>setReporting(false)}/>}
     {error && <p role="alert">{error}</p>}
     {open && <Comments post={post} single={single} count={comments} onCount={setComments}/>}
     {editing && user && <EditPost post={post} close={()=>setEditing(false)} saved={corrected}/>}
     {confirm && <Modal title="delete this post?" close={()=>setConfirm(false)}>
-      <p>This will remove the post from the feed and @{post.username}'s profile. You can’t undo this.</p>
+      <p>{post.username?'This will remove the post from the feed and @'+post.username+'\'s profile.':'This will remove the story from Scarr for everyone.'} You can’t undo this.</p>
       <div className="row"><button onClick={()=>setConfirm(false)}>cancel</button><button disabled={busy} className="primary" onClick={remove}>delete post</button></div>
     </Modal>}
   </article>

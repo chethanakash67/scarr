@@ -27,7 +27,6 @@ test('undoing a deletion does not count as typing the text again',()=>{
   edit(d,'','deleteContentBackward')
   edit(d,text,'historyUndo')
   assert.equal(d.keystroke_log.filter(([,t])=>'csn'.includes(t)).length,100)
-  assert.equal(scoreTyping(d.keystroke_log,100).breakdown.removed,0)
 })
 test('text arriving all at once counts as pasted, whatever the browser calls it',()=>{
   const long='x'.repeat(51)
@@ -97,11 +96,11 @@ test('voice never fabricates typing and respects the Unicode limit',()=>{
   assert.ok(dictate(d,'𐐀'.repeat(5000)))
   assert.ok(!dictate(d,'more'))
   assert.equal([...d.body].length,5000)
-  assert.equal(scoreTyping(d.keystroke_log,5000).score,0)
+  assert.equal(scoreTyping(d.keystroke_log),null)
 })
 test('log is capped even after more edits',()=>{
   const d=empty()
   for(let i=0;i<20100;i++)record(d,'c',1000+i*120)
   assert.equal(d.keystroke_log.length,20000)
-  assert.ok(Number.isFinite(scoreTyping(d.keystroke_log,4000).score))
+  assert.ok(Number.isFinite(scoreTyping(d.keystroke_log).score))
 })

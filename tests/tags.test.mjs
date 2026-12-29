@@ -2,6 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as api from '../server/src/tags.ts'
 import {tagNames,topics,isTag,cleanTags} from '../client/app/tags.ts'
+import {kinds as offered,kindOf} from '../client/app/kinds.ts'
+import {kinds as accepted} from '../server/src/kinds.ts'
+
+test('the site offers the kinds of experience that the API accepts',()=>{
+  assert.deepEqual(Object.keys(offered),[...accepted])
+  assert.equal(accepted.length,6)
+  assert.equal(kindOf('memory'),'memory')
+  for(const value of ['','nope','toString',null,undefined,['memory']])assert.ok(!kindOf(value))
+})
 
 test('the site and the API offer the same topics and details',()=>{
   assert.deepEqual({...tagNames},{...api.tags})

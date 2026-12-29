@@ -4,6 +4,7 @@ import {read} from '../../read'
 import {WriterPage} from '../../writer-page'
 import type {Feed} from '../../model'
 import {Back} from '../../shell'
+import {forViewer} from '../../for-viewer'
 type Props={params:Promise<{username:string}>}
 const load=cache((username:string)=>read<Feed>('/users/'+encodeURIComponent(username)+'?sort=latest'))
 export async function generateMetadata({params}:Props):Promise<Metadata>{
@@ -15,7 +16,8 @@ export async function generateMetadata({params}:Props):Promise<Metadata>{
     openGraph:{title,description,siteName:'Scarr',type:'profile',url:'/u/'+p.username},
     twitter:{card:'summary_large_image',title,description}}
 }
-export default async function Page({params}:Props){
+export default function Page(props:Props){return forViewer(content(props))}
+async function content({params}:Props){
   const {username}=await params
   return <><Back/><WriterPage key={username} initial={await load(username)}/></>
 }

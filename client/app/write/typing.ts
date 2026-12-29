@@ -1,13 +1,21 @@
+/** Choices with one value, and when each was made: the kind of experience, the story this one answers,
+ * and 'yes' for posting without a name and for letting Scarr share it. */
+/** The choice and when it was made. Drafts from before ticks were counted may hold a third number. */
+type Pick=[string|null,number,number?]
+export type Picked={type?:Pick,related?:Pick,anonymous?:Pick,sharing?:Pick}
 /** How often each tab changed a draft. */
 export type Clock=Record<string,number>
+/** Which ticks of "Post anonymously" reach a text, by who made them, and which of those were undone on
+ * this very text. It is anonymous while one of them was not. */
+export type Veil={ticks?:Clock,undone?:Clock}
 /** A whole draft that was set aside because two tabs changed it at the same time. */
-export type Version={did?:string,body:string,tags:string[],keystroke_log:[number,Kind][],used_voice:boolean,voice_log?:[number,number][],at?:number}
+export type Version=Veil & {did?:string,body:string,tags:string[],type?:string|null,related?:string|null,anonymous?:string|null,sharing?:string|null,keystroke_log:[number,Kind][],used_voice:boolean,voice_log?:[number,number][],at?:number}
 type Kind='c'|'s'|'b'|'d'|'n'|'p'|'f'|'g'
-export type Draft={body:string,keystroke_log:[number,Kind][],used_voice:boolean,last:number,tag?:string,tags?:string[],voice_log?:[number,number][],
+export type Draft=Veil & {body:string,keystroke_log:[number,Kind][],used_voice:boolean,last:number,tag?:string,tags?:string[],voice_log?:[number,number][],
   // The last texts that were deleted completely, for undo. `run` is the text before the current deletions.
   cleared?:{text:string,voice:boolean,log:[number,number][]}[],run?:string,
   // Kept by shared-draft.ts: which draft this is, who changed it, when, each tag's last change and texts set aside.
-  did?:string,clock?:Clock,at?:number,tagged?:Record<string,[0|1,number]>,others?:Version[]}
+  did?:string,clock?:Clock,at?:number,tagged?:Record<string,[0|1,number]>,picked?:Picked,others?:Version[]}
 export const empty=():Draft=>({body:'',used_voice:false,keystroke_log:[],last:0})
 export const blocked=/^(insertFromPaste|insertFromDrop|insertFromYank)/
 // Choosing a correction from the browser's spelling menu. A rewritten sentence is not one.
