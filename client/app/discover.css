@@ -1,0 +1,37 @@
+/* The archive, topics, where a page belongs, and what to read next. */
+/* Read aloud and by search engines. The logo and tabs already say it on screen. */
+.hush{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.trail{display:block;width:auto;min-height:0;margin:0 2px 12px;font-size:13px;color:var(--quiet)}
+.trail ol{display:flex;margin:0;padding:0;list-style:none;min-width:0}
+.trail li{flex:none;display:flex;align-items:center;min-height:32px}
+.trail li+li::before{content:"/";margin:0 8px;color:#b9ada0}
+.trail li:last-child{flex:0 1 auto;min-width:0}
+.trail li:last-child span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trail a{color:inherit}
+.lead{margin:0 2px 14px;overflow-wrap:anywhere}
+.lead h1{font:600 clamp(24px,5vw,30px)/1.25 var(--serif)}
+.lead p{margin:6px 0 0;color:var(--quiet)}
+.archive .storyHit h2{font:600 17px/1.45 var(--serif);letter-spacing:0}
+.archive .opening{margin:0;font:inherit}
+.archive .storyHit p{margin:5px 0 8px;color:var(--quiet);font-size:14px;overflow-wrap:anywhere}
+.archive .by{font-size:13px}
+.archive .tags{margin-bottom:0}
+nav.pager{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;width:auto;min-height:44px;margin:0 2px 20px;font-size:14px}
+.pager a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
+.pager>:last-child{justify-self:end}
+.pager [aria-current]{color:var(--quiet)}
+.readOn{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin:4px 2px 10px;color:var(--quiet);font-size:14px}
+.readOn a,.readOn button{min-height:40px;display:inline-flex;align-items:center;font-weight:600}
+.readOn>a{margin-right:14px}
+.readOn>button{margin-right:14px}
+.policy .readOn{margin-top:28px;font-size:14px}
+.body h1{font:600 20px/1.45 var(--serif);letter-spacing:-.1px;margin:0 0 8px;white-space:pre-line}
+.storyLabel{font:600 15px/1.4 system-ui;letter-spacing:0;color:var(--quiet);margin:10px 0 0;overflow-wrap:anywhere}
+.published{margin:-4px 0 10px;font-size:13px;color:var(--quiet)}
+.published time{font:inherit}
+footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 20px}
+nav.explore{display:flex;justify-content:flex-start;gap:18px;width:auto;margin:0;min-height:40px;font:13px/1.4 system-ui}
+.explore a{display:inline-flex;align-items:center;min-height:40px;color:var(--quiet)}
+@media(max-width:760px){.trail li,.explore a,.readOn a,.readOn button{min-height:44px}}
+.back+.trail{margin-top:-8px}
+.policy .trail li{font:inherit;margin:0}

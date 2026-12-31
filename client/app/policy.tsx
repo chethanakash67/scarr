@@ -4,10 +4,11 @@ import type {Metadata} from 'next'
 import {Back} from './shell'
 import {policies} from './policy-list'
 import {policyMode} from './policy-mode'
+import {about} from './site'
 
 export type Policy={path:string,title:string,intro:string,sections:{id:string,title:string,body:React.ReactNode}[]}
-export const policyMetadata=(title:string):Metadata=>policyMode()==='off'?{}:
-  {title:title+' | Scarr',...(policyMode()==='draft'?{robots:{index:false}}:{})}
+export const policyMetadata=({path,title,intro}:Policy):Metadata=>policyMode()==='off'?{}:
+  about({title:title+' | Scarr',description:intro,path,listed:policyMode()==='approved'})
 /** A decision only the people who run Scarr can make. Replace each one before approving the pages. */
 export function Decide({children}:{children:React.ReactNode}){
   return <span className="decide"><b>To decide:</b> {children}</span>

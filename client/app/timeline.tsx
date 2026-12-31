@@ -5,6 +5,8 @@ import {Menu} from './menu'
 import {Decide,deleteStory,hideStory,type Decision} from './moderation'
 import {AnswerTo,Invitation,invitedNow,useBeen} from './connected'
 import {Glyph} from './profile-art'
+import {headingEnd,langOf} from './title'
+import {isTag,tagNames} from './tags'
 import {NoFace,nameless,storyBy} from './anonymous'
 import {useSharing} from './sharing'
 import {Comments} from './comments'
@@ -25,6 +27,14 @@ export function Time({date}:{date:string}){
   const text=mins<1?'just now':mins<60?mins+' min ago':mins<1440?Math.floor(mins/60)+' hr ago':
     d.toLocaleDateString('en-GB',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).toLowerCase()
   return <time dateTime={date} title={now?d.toLocaleString():date}>{text}</time>
+}
+/** The writer's own first sentence is the heading. The words stay exactly as they were published. If it
+ * is too long for one, a plain description stands above the story instead. */
+function SingleBody({post:{body,tags,username,display_name}}:{post:Post}){
+  const end=headingEnd(body),gap=end+/^\s*/u.exec(body.slice(end))![0].length
+  const topic=tags?.find(isTag),kind=topic?tagNames[topic].toLowerCase()+' story':'story'
+  return <>{!end && <h1 className="storyLabel">{(/^[aeiou]/.test(kind)?'An ':'A ')+kind} by <bdi>{username?display_name||'@'+username:nameless}</bdi></h1>}
+    <div className="body" dir="auto" lang={langOf(body)}>{end>0 && <h1>{body.slice(0,gap)}</h1>}{end>0?body.slice(gap):body}</div></>
 }
 const made={typed:'written by hand',spoken:'spoken aloud',both:'written & spoken'}
 
@@ -139,8 +149,9 @@ export function Story({post:given,single=false,onPin,onUnsave}:{post:Post,single
       ]}/>
     </div>
     <AnswerTo related={post.related}/>
-    <div  className="body" dir="auto">{single?post.body:<Link href={path}>{preview?full.slice(0,600).join('')+'…':post.body}{preview && <span className="more"> read more</span>}</Link>}</div>
+    {single?<SingleBody post={post}/>:<div className="body" dir="auto" lang={langOf(post.body)}><Link href={path}>{preview?full.slice(0,600).join('')+'…':post.body}{preview && <span className="more"> read more</span>}</Link></div>}
     <TagLinks tags={post.tags} kind={post.experience_type}/>
+    {single && <p className="published">Published <time dateTime={post.created_at.slice(0,10)}>{new Date(post.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'})}</time></p>}
     <div className="actions">
       <button onClick={like} disabled={busy} aria-pressed={liked}><Icon name="heart"/><span className="word">{liked?'liked':'like'}</span> <span>({count})</span></button>
       <button className="been" onClick={()=>user?been.toggle():signIn({kind:'been',id:post.id})} aria-pressed={own?undefined:been.been_by_me} disabled={own}
@@ -165,7 +176,7 @@ export function Story({post:given,single=false,onPin,onUnsave}:{post:Post,single
   </article>
 }
 
-export function Timeline({initial,endpoint,filtered}:{initial:Feed,endpoint:string,filtered:boolean}){
+export function Timeline({initial,endpoint,filtered,topics=false}:{initial:Feed,endpoint:string,filtered:boolean,topics?:boolean}){
   const {explain,changes}=useSession()
   const following=initial.sort==='following'
   // Choosing Home or the current tab again delivers a new first page.
@@ -213,6 +224,8 @@ export function Timeline({initial,endpoint,filtered}:{initial:Feed,endpoint:stri
     {error && <p role="alert">{error}</p>}
     <footer>{cursor?<button onClick={load} disabled={loading}>{loading?'loading…':'load more'}<Icon name="down"/></button>:
       posts.length?'you’ve reached the end':filtered?'No experiences of this type yet.':initial.sort==='following'?'Follow writers to see their posts here.':'nothing here yet'}
-      <button className="aboutSmall" onClick={explain}>how it works</button></footer>
+      <nav className="explore" aria-label="More on Scarr"><Link href="/stories">all stories</Link>{topics && <Link href="/topics">topics</Link>}
+        {/* A real page for anyone who opens it in a new tab. Here the short version is quicker. */}
+        <a className="aboutSmall" href="/how-it-works" onClick={e=>{if(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)return;e.preventDefault();explain()}}>how it works</a></nav></footer>
   </>
 }

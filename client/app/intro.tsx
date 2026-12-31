@@ -1,8 +1,9 @@
 import {Pen} from './pen'
 
-// Runs before the page is painted. Later pages in the same tab open without the animation,
+// Runs before the page is painted, and only on the front page: someone who opened a link to a story came
+// to read it, and search engines count a cover over it against the site. Later pages in the same tab open without the animation,
 // and so does everything for people who ask their device for less motion.
-const begin=`try{if(!sessionStorage.getItem('scarr:intro')&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+const begin=`try{if(location.pathname==='/'&&!sessionStorage.getItem('scarr:intro')&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
 sessionStorage.setItem('scarr:intro','1');document.documentElement.dataset.intro='on'}}catch(e){}`
 // Finds where the pen beside the logo is, so the falling one lands exactly there.
 const aim=`(function(){var root=document.documentElement,intro=document.querySelector('.intro'),pen=document.querySelector('header .nib');

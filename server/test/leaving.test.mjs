@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import bcrypt from 'bcrypt'
-import {admin,setup} from './support.mjs'
+import {admin,setup,publicPages} from './support.mjs'
 
 const password='correct horse',words=' I packed one bag, left the keys on the table and took the first bus out of town.'
 const hash=await bcrypt.hash(password,4)
@@ -27,7 +27,7 @@ test('an account can wait 30 days before it is deleted, and signing in offers to
   await guest('/users/'+ann.name,'GET',undefined,404);await guest('/posts/'+seen,'GET',undefined,404)
   await bob.as('/users/'+ann.name+'/follow','POST',undefined,404);await bob.as('/accounts/'+ann.id+'/appreciation','POST',undefined,404)
   const world=JSON.stringify([await guest('/posts?q='+t),await guest('/people?q='+t),await guest('/search?q='+t),await guest('/posts/'+theirs+'/comments'),await guest('/users/'+bob.name+'/followers'),
-    (await guest('/users/'+bob.name)).user.follower_count,await bob.as('/me/notifications'),await guest('/public-pages')])
+    (await guest('/users/'+bob.name)).user.follower_count,await bob.as('/me/notifications'),await publicPages(guest)])
   assert.ok(!world.includes(ann.name) && !world.includes(ann.id));assert.match(world,/"people":\[\],"next_cursor":null\},0,/)
   assert.equal((await chief.as('/admin/users?q='+ann.name)).people[0].delete_after,until)
   // Restoring a hidden story must not show it before its writer is back.

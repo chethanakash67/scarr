@@ -4,6 +4,7 @@
 import {createServer} from 'node:http'
 import {fileURLToPath} from 'node:url'
 import {visitorAddress} from './address.mjs'
+import {elsewhere,trial} from './host.mjs'
 
 const dev=!process.argv.includes('--production')
 process.env.NODE_ENV=dev?'development':'production'
@@ -12,6 +13,11 @@ const port=Number(process.env.WEB_PORT||process.env.PORT)||3000
 const {default:next}=await import('next')
 let handle
 const server=createServer((req,res)=>{
+  // One address for every page, so a story is not listed twice. Browsers may forget this after an hour,
+  // in case the site ever moves.
+  const to=elsewhere(req)
+  if(to){res.writeHead(308,{location:to,'cache-control':'public, max-age=3600'});res.end();return}
+  if(trial())res.setHeader('X-Robots-Tag','noindex')
   req.headers['x-forwarded-for']=req.headers['x-scarr-visitor']=visitorAddress(req)
   handle(req,res)
 })

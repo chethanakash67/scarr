@@ -6,6 +6,9 @@ export const db = new pg.Pool({
   connectionString: z.string().min(1).parse(process.env.DATABASE_URL),
   max: 12, connectionTimeoutMillis: 5000, statement_timeout: 12000
 })
+// The pool only listens to connections that nobody is using. One that is lost in the middle of several
+// steps would stop the whole API. The step that was waiting fails by itself, so nothing is missed.
+db.on('connect',c=>{c.on('error',()=>{})})
 /** The first answer can take a while: the computer may be busy or the database still waking up.
  * Anything else, such as a wrong password, is reported at once. */
 async function connected(){

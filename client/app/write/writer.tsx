@@ -365,7 +365,7 @@ function Writer({user}:{user:User}){
           {(text || !!others.length) && <button disabled={busy || listening} onClick={()=>setDiscarding(true)}>discard draft</button>}</div>
         <button className="primary" disabled={busy || listening || count<80 || count>5000} onClick={()=>anonymous?setConfirming(true):void publish()}>{busy?'publishing…':anonymous?'publish anonymously':'publish'}</button>
       </div>
-      <p className="fineprint">posts are public, also anonymous ones. you can edit one for 30 minutes after publishing. we store key categories, timing and the length of spoken pauses for the score. dictation adds text at the end with commas and full stops, and may send audio to your browser’s speech service. Scarr saves no audio. your browser underlines words that may be misspelled.</p>
+      <p className="fineprint">posts are public, also anonymous ones: anyone can read them without an account, and Google and other search engines can show them. you can edit one for 30 minutes after publishing. we store key categories, timing and the length of spoken pauses for the score. dictation adds text at the end with commas and full stops, and may send audio to your browser’s speech service. Scarr saves no audio. your browser underlines words that may be misspelled.</p>
     </section>
     {confirming && anonymous && <ConfirmAnonymous user={user} opening={[...text.trim()].length>110?[...text.trim()].slice(0,110).join('').replace(/\s+\S*$/u,'')+'…':text.trim()} close={()=>setConfirming(false)} publish={()=>void publish(true)}/>}
     {already && <Modal title="Already published" close={already.kept?()=>setAlready(null):undefined}><p>{already.text}</p>

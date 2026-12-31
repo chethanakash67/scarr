@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {admin,setup} from './support.mjs'
+import {admin,setup,publicPages} from './support.mjs'
 
 const typed=body=>({body,used_voice:false,keystroke_log:[...body].map((c,i)=>[i?120+i%90:0,'.!?'.includes(c)?'s':'c'])})
 const words=' I told nobody at home that I had failed the exam, and then my sister found the letter in my bag.'
@@ -19,7 +19,7 @@ test('nothing tells who wrote an anonymous story, whoever asks and whatever they
   const own=await story(ghost,t+' signed'+words)
   const accounts=async who=>[await who('/users/'+ghost.name),(await who('/people?q='+ghost.name)).people]
   const before={guest:await accounts(guest),reader:await accounts(reader.as),admin:(await chief.as('/admin/users?q='+ghost.name)).people,
-    writers:await guest('/writers'),pages:(await guest('/public-pages')).people}
+    writers:await guest('/writers'),pages:(await publicPages(guest)).people}
 
   const first=(await ghost.as('/posts','POST',{...typed(t+' hidden one'+words),anonymous:true,allow_sharing:true},201)).id
   const second=(await ghost.as('/posts','POST',{...typed(t+' hidden two'+words),anonymous:true,related_to:first,tags:['technical'],experience_type:'failure'},201)).id
@@ -33,7 +33,7 @@ test('nothing tells who wrote an anonymous story, whoever asks and whatever they
   assert.deepEqual([back.username,back.by_author,back.reply_to_username,back.reply_to_author],[reader.name,false,null,true])
 
   // Publishing without a name changes nothing that others can see about the account.
-  const now={guest:await accounts(guest),reader:await accounts(reader.as),admin:(await chief.as('/admin/users?q='+ghost.name)).people,writers:await guest('/writers'),pages:(await guest('/public-pages')).people}
+  const now={guest:await accounts(guest),reader:await accounts(reader.as),admin:(await chief.as('/admin/users?q='+ghost.name)).people,writers:await guest('/writers'),pages:(await publicPages(guest)).people}
   // Other tests may publish meanwhile, so these public lists are compared for this account alone.
   for(const x of [now,before]){x.writers=x.writers.filter(p=>p.id===ghost.id);x.pages=x.pages.filter(n=>n===ghost.name)}
   assert.equal(before.pages.length,1)
@@ -54,7 +54,7 @@ test('nothing tells who wrote an anonymous story, whoever asks and whatever they
   const mine=['/me/bookmarks','/me/notifications','/me/replies','/me/export','/accounts/'+reader.id+'/replies']
   for(const [who,ask,paths] of [['guest',guest,lists],['member',reader.as,[...lists,...mine]],['other writer',other.as,[...lists,...mine]],
     ['administrator',chief.as,[...lists,'/admin/reports','/admin/reports?q='+t+'ghost','/admin/hidden','/admin/shareable','/admin/history','/admin/summary']]])
-    for(const path of paths)clean(who+' '+path,await ask(path))
+    {for(const path of paths)clean(who+' '+path,await ask(path));clean(who+' sitemap',await publicPages(ask))}
   for(const [path,method] of [['/like','POST'],['/been','POST'],['/like','DELETE'],['/been','DELETE']])clean(path,await reader.as('/posts/'+first+path,method))
   for(const p of (await guest('/posts?q='+t+'%20hidden')).posts)
     assert.deepEqual([p.user_id,p.username,p.display_name,p.avatar_version,p.is_anonymous,p.is_mine,p.followed_by_me,p.score,p.allows_sharing],[null,null,null,null,true,false,false,null,null])

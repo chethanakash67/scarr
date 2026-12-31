@@ -89,6 +89,15 @@ Scarr runs as one Node web service plus a PostgreSQL database (version 15 or lat
 | RESEND_API_KEY, OTP_FROM, GOOGLE_CLIENT_ID | as described under Google and email verification |
 | CLIENT_IP_HEADER | the header in which the platform puts the visitor's address |
 
+These are optional. See Search engines below:
+
+| Variable | Value |
+| --- | --- |
+| GOOGLE_SITE_VERIFICATION | the code Google gives you, only if you verify the site with a tag instead of DNS |
+| SCARR_TOPICS | subject pages you have read and approved, for example `career,travel` |
+| SCARR_MEASURE | `on` to count visits by kind of page, without cookies or accounts |
+| SCARR_POLICIES | `approved` once the policy pages are final |
+
 The platform sets `PORT` itself. `CLIENT_IP_HEADER` matters because sign-in and posting limits are counted per visitor. Without it, everyone behind the platform's proxy shares one limit. Name only a header that the platform always overwrites, because visitors can fake any other. Railway documents `X-Real-IP`. Check your platform's documentation for others.
 
 Add the public address to the authorized JavaScript origins of the Google client. The online database starts empty: local accounts and posts are not copied, and administrators sign up there first.
@@ -96,9 +105,10 @@ Add the public address to the authorized JavaScript origins of the Google client
 ## Checks
 
 - From the root, `npm test` runs the scoring and input tests using Node's TypeScript stripping. No database or downloaded packages are required.
-- In `server`, `npm run build` type-checks and compiles. With the API running against the same disposable longhand_test database, `npm run test:api` covers profiles, privacy, ranking, login, cookies, authorization, rejected input, score recomputation, pagination, likes, public responses and soft deletion. It cleans up only the test users and their rows.
+- In `server`, `npm run build` type-checks and compiles. With the API running against the same disposable longhand_test database, `npm run test:api` covers profiles, privacy, ranking, login, cookies, authorization, rejected input, score recomputation, pagination, likes, public responses, soft deletion, sitemap files of up to 40,001 stories and adding the newest migrations to a database in use. `npm run test:identity` covers email addresses, reading totals and their deletion. It cleans up only the test users and their rows.
 - In `client`, `npm run typecheck` generates Next route types and checks TypeScript. `npm run build` creates the production build.
-- With both apps running on the default ports against a disposable longhand_test database, run `npm install`, `npx playwright install chromium`, then `npm run test:browser` in the root. Run on a disposable development database. The browser tests create temporary accounts and posts and remove the test accounts at the end. The suite checks widths from 320 through 1440 px, saves screenshots in `test-results`, and exercises keyboard, paste, refresh, login and a simulated speech result. Check real microphone permissions and speech recognition on an HTTPS phone and desktop separately.
+- With the client built and the API running against the same database, `npm run test:site` in `server` starts the website as if it were public and reads it like a search engine: every listed page can be reached by links, canonical addresses, facts, private views, redirects, outages and every sitemap file number.
+- With both apps running on the default ports against a disposable longhand_test database, run `npm install`, `npx playwright install chromium`, then `npm run test:browser` in the root. Run on a disposable development database. Its second file, `tests/counting.spec.mjs`, checks what is counted while `SCARR_MEASURE` is on. It starts its own website and API from the last builds of both. The browser tests create temporary accounts and posts and remove the test accounts at the end. The suite checks widths from 320 through 1440 px, saves screenshots in `test-results`, and exercises keyboard, paste, refresh, login and a simulated speech result. Check real microphone permissions and speech recognition on an HTTPS phone and desktop separately.
 - On a physical phone use an HTTPS development hostname reachable by the device. Set `CLIENT_ORIGIN` to that exact URL. For a local HTTP check, open the computer's LAN address on a trusted network, for example http://192.168.1.5:3000. In development the site accepts its own addresses without changing `CLIENT_ORIGIN`. Google sign-in still needs localhost or HTTPS. Restart after joining a different network. Plain HTTP on a LAN IP may disable the mic and clipboard. Do not expose development servers publicly.
 
 ## How it works
@@ -125,7 +135,7 @@ The home feed loads eight posts at a time. Guests start on Latest. Members start
 | POST and DELETE /posts/:id/sharing | Author only, lets Scarr share the story elsewhere, or stops that |
 | GET /me/anonymous?q=…&cursor=… | Signed in, the member’s own anonymous stories with their totals |
 | POST /auth/keep | Keeps an account that is waiting to be deleted. Needs the short-lived token that signing in to it returns |
-| GET /public-pages | Public, addresses of posts and writers for the sitemap |
+| GET /public-pages | Public, which sitemap files there are and the addresses in the first, or with ?file= those in another one. ?kind= asks for only posts, people or files |
 | DELETE /posts/:id | Author, or an admin with a reason. Sets deleted_at |
 | GET /admin/summary | Admin only, totals for members, posts and comments |
 | GET /admin/users?q=...&cursor=... | Admin only, searchable members with email, join date, post count and status |
@@ -173,7 +183,7 @@ Posts and comments must be typed. Posts can also be dictated. The writer prevent
 
 ### Opening animation
 
-The first page of a visit plays a two-second animation from `client/app/intro.tsx`. It is skipped later in the same tab, after a click, and for anyone whose device asks for reduced motion.
+A visit that begins on the front page plays a two-second animation from `client/app/intro.tsx`. A link to a story or a writer opens at once. The animation is skipped later in the same tab, after a click, and for anyone whose device asks for reduced motion.
 
 ### Implementation references
 
@@ -229,6 +239,28 @@ Administrators work through reports under **admin**: pending, under review, reso
 
 Endpoints: POST and DELETE /accounts/:id/block, GET /me/blocks, POST /reports, GET /me/export, POST /me/delete/code and DELETE /me.
 
+### Search engines
+
+**One address.** `CLIENT_ORIGIN` decides every public link. A public site does not start with a missing, local, plain HTTP or longer address. Pages asked for at `www` or at the platform's own address on Render move to it with a permanent redirect. Requests to `/api`, health checks and anything but reading are left alone. Render's trial copies of a pull request tell search engines to stay away.
+
+**What is listed.** The front page, stories, writers with at least one story under their name, the archive at /stories, /how-it-works and approved subject and policy pages. The API decides it in one place, `server/src/discovery.ts`, and pages, lists, facts for search engines and the sitemap all follow it. Searches, filters, sorted feeds, the editor and notifications say `noindex`. They are not blocked in robots.txt, because a search engine has to open a page to read that. Hidden, deleted and closed pages answer 404. If the API cannot be reached, pages answer with an error and the sitemap with 503, never with an empty list.
+
+**Sitemap.** /sitemap.xml is an index. It points to one file for fixed pages and to files of at most 10,000 stories or writers. It has no change dates, because Scarr does not store when a story was last corrected. Every story and account gets a permanent number when it is made, and each file covers a fixed range of 10,000 numbers. Deleting something leaves a gap and never moves anything else. A file with nothing left in it answers 404 and is no longer listed. File numbers run from 1 to 50,000. The index may name 50,000 files in all, with the one for fixed pages, so there is room for 499,990,000 stories and accounts ever made. Past that, or if a file grew over 50 MB, the sitemap answers 503 and says so in the log instead of leaving pages out. A second index would then be needed, named beside the first in robots.txt.
+
+**Anonymous stories** are public and listed. Their pages name nobody, carry no facts about an author and use the general share picture. A profile never hints that its owner has written anonymously.
+
+**Subject pages** are written by hand in `client/app/topic-pages.ts`. One appears only after you add it to `SCARR_TOPICS` and while it has at least eight stories by three writers. Read its stories first and look at it again every month. Money and health have no page, because experiences there are easily read as advice.
+
+**Repeated words and links.** The Review tab for administrators lists stories, introductions and links that several members share. Nothing is hidden automatically. "Looks fine" takes an item off the list until it changes.
+
+**Counting visits** is off. `SCARR_MEASURE=on` stores daily totals for each kind of page: opened, read, where a visit began and whether it went on to a second story, and how fast pages were. It never sends an address, a story, a search or an account, and skips visitors whose browser asks not to be tracked. A page is counted once what it is supposed to show is there, so missing, failed, hidden and blocked pages are not. Neither are pages that search engines are not offered, such as searches and profiles without a story under their name, and a visit that begins on one is left out. Check the matching sentence on the privacy page before turning it on.
+
+A visit belongs to one tab. It begins when a page is opened from outside Scarr and ends when the tab closes, after half an hour without opening a page or coming back to the tab, or after a day. Refreshing and going back continue it. The tab's own storage remembers where it began and which stories were opened, and that is never sent. The share in the Reading tab is **visits from a search engine that began on a story and opened a second, different one, divided by all visits from a search engine that began on a story**. Adverts are counted apart when their links carry the usual marks. Stories opened in another tab are not seen, so the real share can be a little higher. A share is only shown when at least five visits went on and five did not. Totals below five are hidden. What was counted before this existed is listed separately and has no share.
+
+Totals are deleted once they are more than 400 days old, by the calendar day in UTC: on day 400 a total is still there, on day 401 it goes. The API does this when it starts and once for every new day, also while counting is off, and tries again within ten minutes if the database can't be reached. Several copies of the API take turns. Nothing can run while a hosting plan has put the site to sleep, so old totals then go as soon as it wakes. If they have to go on the day itself, let any scheduler open the front page once a day.
+
+Endpoints: GET /stories, GET /topics, GET /public-pages, POST /measure, and for administrators GET /admin/review, POST /admin/review/:kind/:id and GET /admin/reading.
+
 ### Privacy, terms and guidelines
 
 The pages at /privacy, /terms and /guidelines are **drafts for review**. `start.mjs` shows them on your own computer. A public site answers 404 and shows no links to them until `SCARR_POLICIES=approved` is set there. Before that, replace every “To decide” note in `client/app/policy-text.tsx` and have the text checked.
@@ -257,7 +289,7 @@ A link ending in #comment-ID opens the conversation around that comment. Earlier
 
 PATCH /me/settings changes only the fields it receives. POST /reports returns 204 for a new report, or 200 with the reason already on file while the member's first one is open.
 
-Shared post links show how the story begins. /robots.txt and /sitemap.xml are made for each request from `CLIENT_ORIGIN` and list public posts and their writers, without dates.
+Shared post links show how the story begins. /robots.txt and the sitemaps are made for each request from `CLIENT_ORIGIN`.
 
 Run migrations before starting the API. The Windows launcher runs them automatically.
 

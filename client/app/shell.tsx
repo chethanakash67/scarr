@@ -6,7 +6,8 @@ import {actAs,api,type User,type Profile} from './model'
 import {Columns,Initial} from './community'
 import {PolicyLinks} from './policy-links'
 import {AccountForm} from './account-form'
-import {AdminPanel} from './admin'
+import {AdminPanel} from './dialogs'
+import {how} from './how'
 import {Pen} from './pen'
 import {inviteAfterSignIn} from './connected'
 import {cameFromFeed,followed,visit} from './restore'
@@ -138,12 +139,8 @@ export function Shell({initial,policies=false,children}:{initial:Profile|null,po
     {action && <Auth action={action} close={()=>setAction(null)}/>}
     {admin && <AdminPanel close={()=>setAdmin(false)}/>}
     {info && <Modal title="how it works" close={()=>setInfo(false)}>
-      <p>Share something you lived through, in 80 to 5,000 characters. Everyone can read it. You can edit it for 30 minutes after publishing and delete it at any time.</p>
-      <p>Type it out or use the mic. We record timings and key categories like corrections, never the letters in the typing log. For speech we record how long you paused and how many words followed, never the audio. The post itself is public. Drafts are private and saved to your account.</p>
-      <p>For you prioritizes recent posts by writers you follow. Appreciations help writers reach new readers. You can appreciate each writer once and undo it on their profile. Following only shows writers you follow.</p>
-      <p>“I’ve been there” tells a writer they’re not alone. They see how many people said it, never who. If you want, you can answer with your own story, and the two link to each other.</p>
-      <p>You can post a story anonymously. Then nobody sees your name on it or on your replies to it, and only you find it on your profile. You can’t add your name later. Administrators can look up the writer for a safety reason, and each time is recorded. If you allow it, Scarr may also share a story in other apps. That’s off unless you tick it.</p>
-      <p>Your posts get a private score out of 5 for how naturally they were typed or spoken. Only you see it. Writing without corrections costs nothing, and very short posts may not get one. It’s a signal from timing alone. It can’t tell whether AI was used, who wrote a story or whether it’s true.</p>
+      {how.map(s=>s.short && <p key={s.id}>{s.short}</p>)}
+      <p><Link href="/how-it-works" target="_blank" prefetch={false}>Read the full guide</Link></p>
       <PolicyLinks newTab/>
     </Modal>}
   </Session.Provider>

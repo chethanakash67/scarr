@@ -4,6 +4,8 @@ import {profiles} from './profiles.js'
 import 'dotenv/config'
 import express, {type RequestHandler, type ErrorRequestHandler, type Request, type Response} from 'express'
 import {rateLimit} from 'express-rate-limit'
+import {measure} from './measure.js'
+import {keepForgetting} from './forget.js'
 import helmet from 'helmet'
 import cors from 'cors'
 import cookieParser from 'cookie-parser'
@@ -28,6 +30,8 @@ import {shared,shareTerms,sharing} from './sharing.js'
 import {leaving,over} from './leaving.js'
 import {drafts,endDraft,ending,seen,tickedElsewhere} from './drafts.js'
 import {kinds} from './kinds.js'
+import {discovery,findable} from './discovery.js'
+import {review} from './review.js'
 
 const env = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -181,7 +185,7 @@ const select = `SELECT p.id, p.body,${byline('p.is_anonymous')},p.is_anonymous,c
   (SELECT count(*)::int FROM comments c WHERE c.post_id=p.id AND c.deleted_at IS NULL AND ${commentShown('c','$1')}) AS comment_count,
   NOT p.is_anonymous AND EXISTS(SELECT 1 FROM follows WHERE following_id=p.user_id AND follower_id=$1) AS followed_by_me,
   (SELECT count(*)::int FROM likes WHERE post_id=p.id) AS like_count,
-  EXISTS(SELECT 1 FROM likes WHERE user_id=$1 AND post_id=p.id) AS liked_by_me
+  EXISTS(SELECT 1 FROM likes WHERE user_id=$1 AND post_id=p.id) AS liked_by_me,${findable('p','u')} AS findable
   FROM posts p JOIN users u ON u.id=p.user_id WHERE p.deleted_at IS NULL AND ${storyShown('p','$1')}`
 const pageQuery=z.object({q:z.string().trim().max(100).refine(s=>!s.includes('\0')).default(''),tag:z.enum(tagKeys).optional(),type:z.enum(kinds).optional(),cursor:z.string().max(300).optional(),sort:z.enum(['latest','top','home','for-you','following']).default('latest')})
 const cursorSchema=z.tuple([z.iso.datetime(),id,z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),z.iso.datetime().optional()])
@@ -395,8 +399,11 @@ comments(app,signedIn,limit)
 notifications(app,signedIn)
 connections(app,signedIn,limit)
 search(app,limit)
+discovery(app)
 drafts(app,signedIn,limit)
 sharing(app,{signedIn,adminOnly,limit})
+measure(app,{signedIn,adminOnly,limit})
+review(app,{signedIn,adminOnly})
 moderation(app,{signedIn,adminOnly,ended:res=>{res.clearCookie(cookie,cookieOptions)}})
 safety(app,{signedIn,limit,secret:env.JWT_SECRET,endSession:res=>{res.clearCookie(cookie,cookieOptions)}})
 app.use((_req,res)=>{missing(res)})
@@ -413,4 +420,5 @@ const errors:ErrorRequestHandler=(err,_req,res,_next)=>{
 }
 app.use(errors)
 await db.query('SELECT 1')
+keepForgetting()
 export const listener=app.listen(env.PORT,env.API_HOST,()=>console.log('Scarr API listening on',env.PORT))

@@ -3,7 +3,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import Link from 'next/link'
 import {ProfileCard} from './community'
 import {api,type Feed,type Profile} from './model'
-import {EditProfile} from './profile-editor'
+import {EditProfile} from './dialogs'
 import {Glyph} from './profile-art'
 import {Icon,Write,useSession} from './shell'
 import {Story} from './timeline'
@@ -44,7 +44,7 @@ function About({p,edit}:{p:Profile,edit?:(section:'about'|'links')=>void}){
       {!!w.topics?.length && <><h3>Writes about</h3>
         <div className="topicList">{w.topics.map(t=><span key={t}>{t}</span>)}</div></>}
       {!!links.length && <><h3>Links</h3>{links.map(({url,label},i)=>
-        <a key={i} className="writerLink" href={url} rel="nofollow noopener noreferrer" target="_blank">
+        <a key={i} className="writerLink" href={url} rel="ugc nofollow noopener noreferrer" target="_blank">
           <Glyph name="link"/><span>{label}<small>{new URL(url).hostname}</small></span><Icon name="arrow"/>
         </a>)}</>}
       {!links.length && edit && <button onClick={()=>edit('links')} className="introPrompt"><Glyph name="link"/>Add social links</button>}

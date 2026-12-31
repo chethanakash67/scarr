@@ -118,7 +118,7 @@ test('saving a profile changes only what was changed, and never overwrites a new
 test('the downloaded data has the words of a draft, but not how they were typed',()=>setup(async({add})=>{
   const ann=await add('ann'),part={body:'half a story',tags:['travel'],keystroke_log:[[0,'c'],[150,'b']],used_voice:true,voice_log:[[900,3]],did:'d1',at:5}
   await ann.as('/me/draft','PUT',{base:0,draft:{...part,last:7,clock:{a:1},tagged:{travel:[1,3]},picked:{type:['memory',4],anonymous:['yes',5]},others:[{...part,body:'the other half',type:'failure'}]}})
-  const {draft}=await ann.as('/me/export'),raw=JSON.stringify(draft)
+  const {draft}=await ann.as('/me/export'),raw=JSON.stringify({...draft,updated_at:null})
   assert.deepEqual([draft.body,draft.tags,draft.experience_type,draft.anonymous,draft.allow_sharing,draft.dictated],['half a story',['travel'],'memory',true,false,true])
   assert.deepEqual(draft.other_versions.map(v=>[v.body,v.experience_type]),[['the other half','failure']])
   assert.doesNotMatch(raw,/keystroke|voice_log|clock|tagged|"did"|900|150/)

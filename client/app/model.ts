@@ -4,7 +4,7 @@ export type Sort=keyof typeof feedLabels
 export type Writer={pronouns?:string,work?:string,education?:string,topics?:string[],languages?:string[],links?:{label:string,url:string}[]}
 export type Settings={show_replies:boolean,email:string,dob:string|null,show_birthday:boolean,home_feed:Sort,notify_likes:boolean,notify_comments:boolean,notify_follows:boolean,notify_been:boolean,password_set:boolean,google_connected:boolean}
 export type Profile=User & {writer:Writer,cover_version:string|null,show_replies:boolean,is_admin?:boolean,needs_username?:boolean,appreciated_by_me:boolean,appreciation_count:number,
-  about:string,headline:string,location:string,website:string,theme:string,birthday:string|null,blocked_by_me?:boolean,follower_count:number,following_count:number,followed_by_me:boolean,post_count:number,average_score:number|null,created_at:string}
+  about:string,headline:string,location:string,website:string,theme:string,birthday:string|null,blocked_by_me?:boolean,findable:boolean,follower_count:number,following_count:number,followed_by_me:boolean,post_count:number,average_score:number|null,created_at:string}
 export type Post=Pick<User,'avatar_version'|'display_name'> & {
   bookmarked:boolean,tags?:string[],pinned_at:string|null,id:string,body:string,created_at:string,
   // Nobody gets these for an anonymous story, not even its writer. is_mine tells the writer it is theirs.
@@ -12,7 +12,9 @@ export type Post=Pick<User,'avatar_version'|'display_name'> & {
   // Whether Scarr may share it elsewhere. Private to the writer. Null for everyone else.
   allows_sharing?:boolean|null,
   // Private to the writer. Null for everyone else.
-  score:number|null,experience_type?:string|null,been_count:number,been_by_me:boolean,
+  score:number|null,
+  // Whether search engines may list it, decided by the server the same way for everyone.
+  findable:boolean,experience_type?:string|null,been_count:number,been_by_me:boolean,
   related?:{id?:string,is_anonymous?:boolean,username?:string,display_name?:string|null,excerpt?:string,unavailable?:boolean}|null,
   made:'typed'|'spoken'|'both',editable_until?:string|null,revision?:number|null,
   liked_by_me:boolean,like_count:number,comment_count:number,followed_by_me:boolean

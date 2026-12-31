@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {admin,setup} from './support.mjs'
+import {admin,setup,publicPages} from './support.mjs'
 
 const typed=n=>Array.from({length:n},(_,i)=>[i%7?140:600,'c'])
 const body='On the first morning at the tea stall I burned the milk twice and gave away six free cups of tea.'
@@ -159,7 +159,7 @@ test('search engines get public posts and writers only',()=>setup(async({pool,ad
   const ann=await add('ann'),quiet=await add('quiet'),off=await add('off')
   const live=await story(ann,'z'.repeat(100)),gone=await story(ann,'y'.repeat(100));await story(off,'x'.repeat(100))
   await pool.query('UPDATE posts SET deleted_at=now() WHERE id=$1',[gone]);await pool.query('UPDATE users SET suspended_at=now() WHERE id=$1',[off.id])
-  const {posts,people}=await guest('/public-pages')
+  const {posts,people}=await publicPages(guest)
   assert.ok(posts.includes(live) && !posts.includes(gone))
   assert.ok(people.includes(ann.name) && !people.includes(quiet.name) && !people.includes(off.name))
 }))

@@ -4,11 +4,18 @@ import {spawn,spawnSync} from 'node:child_process'
 import {existsSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {setTimeout as sleep} from 'node:timers/promises'
+import {checkOrigin} from './client/host.mjs'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 const env={...process.env,NODE_ENV:'production'}
 function stop(message){console.error(message);process.exit(1)}
 const missing=['DATABASE_URL','JWT_SECRET','CLIENT_ORIGIN'].filter(name=>!env[name])
 if(missing.length)stop('Add these settings on your hosting platform: '+missing.join(', '))
+try{
+  const {origin,warning}=checkOrigin(env.CLIENT_ORIGIN)
+  // Both parts compare and build addresses from this, so they get the same tidy one.
+  env.CLIENT_ORIGIN=origin
+  if(warning)console.warn(warning)
+}catch(e){stop(e.message)}
 if(!existsSync('server/dist/index.js') || !existsSync('client/.next/BUILD_ID'))stop('Run npm run build first.')
 const api=new URL(env.API_ORIGIN||'http://127.0.0.1:4000')
 const port=env.PORT||'3000'

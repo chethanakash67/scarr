@@ -10,6 +10,12 @@ const config:NextConfig={
   async headers(){return [{source:'/((?!api/).*)',headers:[
     {key:'X-Frame-Options',value:'DENY'},{key:'X-Content-Type-Options',value:'nosniff'}
   ]}]},
-  async rewrites(){return [{source:'/api/:path*',destination:api+'/:path*'}]}
+  // Titles, addresses and listing rules are in the first part of the page for every visitor.
+  htmlLimitedBots:/.*/,
+  async rewrites(){return [
+    {source:'/api/:path*',destination:api+'/:path*'},
+    // Sitemap files have to sit at the top of the site to cover all of it.
+    {source:'/sitemap-:kind(stories|people)-:file(\\d+).xml',destination:'/sitemap-part/:kind/:file'}
+  ]}
 }
 export default config

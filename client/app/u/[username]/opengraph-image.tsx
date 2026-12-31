@@ -1,5 +1,6 @@
 import {ImageResponse} from 'next/og'
 import type {Profile} from '../../model'
+import {address,site} from '../../site'
 
 export const alt='A writer’s profile on Scarr'
 export const size={width:1200,height:630}
@@ -12,8 +13,10 @@ const get=(path:string)=>fetch(api+path,{cache:'no-store',signal:AbortSignal.tim
 /** The preview that LinkedIn and others show for a profile link. Read as a signed-out visitor. */
 export default async function Image({params}:{params:Promise<{username:string}>}){
   const {username}=await params
-  const found=await get('/users/'+encodeURIComponent(username)+'?sort=latest')
-  if(!found.ok)return new Response(null,{status:found.status===400?404:found.status})
+  const found=await get('/users/'+encodeURIComponent(username)+'?sort=latest').catch(()=>null)
+  if(found && [400,404].includes(found.status))return new Response(null,{status:404})
+  // Scarr's own picture stands in for now. Nobody should keep it as this writer's.
+  if(!found?.ok)return new Response(null,{status:302,headers:{location:address('/share.png'),'cache-control':'no-store'}})
   const p=(await found.json() as {user:Profile}).user
   let photo=''
   if(p.avatar_version){
@@ -24,7 +27,7 @@ export default async function Image({params}:{params:Promise<{username:string}>}
   const chosen=(p.display_name??'').trim()
   const name=chosen && /^[\u0020-\u024f\u2018\u2019\u2013]+$/.test(chosen)?chosen:'@'+p.username
   const [shade,light]=shades[p.theme]??shades.clay
-  const host=new URL(process.env.CLIENT_ORIGIN||'http://localhost:3000').host
+  const host=new URL(site()).host
   const stat=(n:number,word:string)=><div style={{display:'flex',flexDirection:'column',alignItems:'center',flex:1,padding:'20px 0',border:'2px solid #e4ddd1',borderRadius:22,background:'#fffefa'}}>
     <div style={{fontSize:50,color:'#2c2521'}}>{n.toLocaleString('en-US')}</div><div style={{fontSize:25,color:'#695e56'}}>{word+(n===1?'':'s')}</div></div>
   return new ImageResponse(<div style={{width:'100%',height:'100%',display:'flex',background:'#f5f2eb'}}>

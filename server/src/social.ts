@@ -2,6 +2,7 @@ import type { Express, RequestHandler, Response } from 'express'
 import {z} from 'zod'
 import {staying} from './anonymous.js'
 import {blockedBetween,db,fold,hasBlocked,unblocked} from './db.js'
+import {findableWriter} from './discovery.js'
 
 const name=z.string().toLowerCase().regex(/^[a-z0-9_]{3,24}$/)
 const uuid=z.uuid()
@@ -26,7 +27,9 @@ export async function profile(target:{id:string}|{username:string},viewer?:strin
       (SELECT count(*)::int FROM follows WHERE following_id=u.id AND ${staying('follower_id')}) AS follower_count,
       (SELECT count(*)::int FROM follows WHERE follower_id=u.id AND ${staying('following_id')}) AS following_count,
       EXISTS(SELECT 1 FROM follows WHERE following_id=u.id AND follower_id=$2) AS followed_by_me,
-      EXISTS(SELECT 1 FROM blocks WHERE blocker_id=$2 AND blocked_id=u.id) AS blocked_by_me
+      EXISTS(SELECT 1 FROM blocks WHERE blocker_id=$2 AND blocked_id=u.id) AS blocked_by_me,
+      -- Whether search engines are offered this page. It never says why not.
+      ${findableWriter('u')} AS findable
     FROM users u LEFT JOIN posts p ON p.user_id=u.id AND p.deleted_at IS NULL
     WHERE ${byId?'u.id':'u.username'}=$1 AND u.delete_after IS NULL GROUP BY u.id`,
     [byId?target.id:target.username,viewer??null])
@@ -90,15 +93,6 @@ export function social(app:Express, signedIn:RequestHandler, limit:(n:number)=>R
       WHERE p.deleted_at IS NULL AND NOT p.is_anonymous AND u.suspended_at IS NULL AND NOT u.needs_username AND u.id IS DISTINCT FROM $1::uuid AND ${unblocked('u.id','$1')}
       GROUP BY u.id ORDER BY max(p.created_at) DESC,u.username LIMIT 5`,[res.locals.uid??null])
     res.json(rows)
-  })
-
-  // Addresses for search engines. Everything here is already readable without an account.
-  app.get('/public-pages',async(_req,res)=>{
-    const {rows:[found]}=await db.query(`SELECT
-      ARRAY(SELECT id FROM posts WHERE deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 40000) AS posts,
-      ARRAY(SELECT username FROM users u WHERE suspended_at IS NULL AND NOT needs_username
-        AND EXISTS(SELECT 1 FROM posts WHERE user_id=u.id AND deleted_at IS NULL AND NOT is_anonymous) ORDER BY username LIMIT 9000) AS people`)
-    res.json(found)
   })
 
   // Finds members by public name or username. Email addresses are never searched or returned.

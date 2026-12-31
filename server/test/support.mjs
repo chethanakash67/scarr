@@ -21,6 +21,12 @@ export function admin(){
   assert.ok(email,'set ADMIN_EMAILS to a made-up address in server/.env')
   return email
 }
+/** Everything in the sitemap, from all of its files. */
+export async function publicPages(ask){
+  const {files}=await ask('/public-pages?kind=files'),out={posts:[],people:[]}
+  for(const kind of ['posts','people'])for(const file of files[kind])out[kind].push(...(await ask('/public-pages?file='+file+'&kind='+kind))[kind])
+  return out
+}
 const zero={removed:0,rhythm:0,sentences:0,speed:0,session:0}
 export async function setup(run){
   assert.equal(new URL(process.env.DATABASE_URL).pathname,'/longhand_test')

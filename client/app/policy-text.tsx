@@ -26,7 +26,8 @@ export const privacy:Policy={path:'/privacy',title:'Privacy Policy',
       <p>An unfinished story is saved in your browser and in your account, so you can continue on another device. Other members can’t see it. It’s removed when you publish or discard it. On a shared computer, discard your draft before you leave.</p></>},
     {id:'browser',title:'Cookies and your browser’s storage',body:<>
       <p>Scarr sets one cookie of its own, which keeps you signed in for up to 7 days. Your browser’s storage holds drafts and small notes, such as having seen the opening animation. Google’s sign-in button loads from Google and may set Google’s cookies.</p>
-      <p>Scarr has no advertising and no analytics or tracking tools.</p></>},
+      {process.env.SCARR_MEASURE==='on'?<p>Scarr has no advertising. It counts how often each kind of page is opened and read, how quickly pages appear, where a visit began, such as a search engine or a link, and whether it went on to a second story. Only daily totals are stored, and each is deleted once it is more than 400 days old. They hold no name, address, story, device or cookie. To count a visit once, this tab’s own storage remembers where it began and which stories you opened. That is never sent to us, and it is gone when you close the tab. If your browser asks sites not to track you, nothing is counted or remembered.</p>:
+        <p>Scarr has no advertising and no analytics or tracking tools.</p>}</>},
     {id:'others',title:'Companies that handle data for Scarr',body:<>
       <p>Resend delivers our emails, Google provides its sign-in, Render hosts the site and Neon hosts the database. Our servers use your internet address to limit repeated requests.</p>
       <p><Decide>confirm this list, the countries where data is kept, and whether agreements with these companies are in place.</Decide></p></>},

@@ -1,12 +1,12 @@
 'use client'
 import Link from 'next/link'
-import {useRef,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {Initial} from './community'
 import {NoFace,nameless} from './anonymous'
 import {kinds} from './kinds'
 import {api,type Post,type Related} from './model'
 import {note} from './restore'
-import {Icon} from './shell'
+import {Icon,useSession} from './shell'
 
 const asked=(id:string)=>'longhand:invited:'+id
 /** Set when a guest signs in to react, so the invitation still follows once the page is back. */
@@ -58,11 +58,22 @@ export function Invitation({id,later}:{id:string,later:()=>void}){
   </aside>
 }
 
+export function TellYours(){
+  const {user,signIn}=useSession()
+  return <button onClick={()=>user?location.assign('/write'):signIn({kind:'write'})}>Tell your story</button>
+}
+
 /** Says which story this one answers. */
 export function AnswerTo({related:r}:{related?:Post['related']}){
   if(!r)return null
   return <p className="answerTo"><Icon name="been"/>{r.unavailable?'Connected to a story that isn’t available any more':
     <span>Been there too: <Link href={'/post/'+r.id}>{r.is_anonymous?'an anonymous story':(r.display_name||'@'+r.username)+'’s story'}</Link></span>}</p>
+}
+/** When the server could not get them in time. Without an answer now, there is simply no list. */
+export function RelatedLater({id}:{id:string}){
+  const [found,setFound]=useState<Related>()
+  useEffect(()=>{let here=true;api<Related>('/posts/'+id+'/related').then(r=>{if(here)setFound(r)},()=>{});return ()=>{here=false}},[id])
+  return found?<RelatedStories id={id} initial={found}/>:null
 }
 export function RelatedStories({id,initial}:{id:string,initial:Related}){
   const [stories,setStories]=useState(initial.stories)

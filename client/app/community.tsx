@@ -6,10 +6,8 @@ import {api,type User,type Profile} from './model'
 import {Icon,Modal,useSession} from './shell'
 
 import {Cover,Glyph} from './profile-art'
-import {ProfileSettings} from './profile-editor'
-import {AdminPanel} from './admin'
+import {AdminPanel,ProfileSettings,Snapshot} from './dialogs'
 import {MemberMenu,Unblock} from './safety'
-import {Snapshot} from './snapshot'
 import {PolicyLinks} from './policy-links'
 import {policies} from './policy-list'
 
@@ -180,7 +178,7 @@ export function ProfileCard({profile,side=false,onEdit,onPosts}:{profile:Profile
       {p.headline && <p className="headline" dir="auto">{p.headline}</p>}
       <div className="facts">
         {p.location && <span><Glyph name="location"/>{p.location}</span>}
-        {p.website && <a href={p.website} target="_blank" rel="nofollow noopener noreferrer"><Icon name="link"/>{p.website.replace(/^https?:\/\//i,'')}</a>}
+        {p.website && <a href={p.website} target="_blank" rel="ugc nofollow noopener noreferrer"><Icon name="link"/>{p.website.replace(/^https?:\/\//i,'')}</a>}
         {p.birthday && <span><Glyph name="cake"/>{p.birthday}</span>}
         <span><Glyph name="date"/>Joined {joined}</span>
         {p.average_score!==null && <span title="Only you can see this">{p.average_score.toFixed(2)} / 5 avg. score · only you</span>}
@@ -248,14 +246,14 @@ function Writers(){
         <Follow person={p}/>
       </div>)}
     </section>}
-    <section className="panel explain"><h2>in their own words</h2><p>Posts here are typed or spoken, not pasted. Been through the same thing? Say so, and tell your side.</p></section>
+    <section className="panel explain" data-nosnippet><h2>in their own words</h2><p>Posts here are typed or spoken, not pasted. Been through the same thing? Say so, and tell your side.</p></section>
     <PolicyLinks/>
   </aside>
 }
 
 export function Columns({children}:{children:React.ReactNode}){
   const path=usePathname()
-  if(policies.some(([href])=>href===path))return <main className="policyPage">{children}</main>
+  if(path==='/how-it-works' || policies.some(([href])=>href===path))return <main className="policyPage">{children}</main>
   if(path==='/write')return <main className="solo">{children}</main>
   if(path.startsWith('/u/'))return <main className="writerPage">{children}</main>
   return <div className="columns">

@@ -1,7 +1,9 @@
 import type {MetadataRoute} from 'next'
+import {address} from './site'
 // Made for each request, because the public address comes from the server's settings.
 export const dynamic='force-dynamic'
+/** Only the API is closed. Pages that should not be listed say so themselves, and a search engine has
+ * to be able to open them to read that. */
 export default function robots():MetadataRoute.Robots{
-  const site=new URL(process.env.CLIENT_ORIGIN||'http://localhost:3000').origin
-  return {rules:{userAgent:'*',allow:'/',disallow:['/api/','/write','/notifications']},sitemap:site+'/sitemap.xml'}
+  return {rules:{userAgent:'*',allow:'/',disallow:'/api/'},sitemap:address('/sitemap.xml')}
 }

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {admin,setup} from './support.mjs'
+import {admin,setup,publicPages} from './support.mjs'
 
 const words='I missed the last train home and walked for two hours in the rain, laughing at myself all the way.'
 const typed=body=>({body,used_voice:false,keystroke_log:[...body].map((c,i)=>[i?120+i%90:0,'.!?'.includes(c)?'s':'c'])})
@@ -175,7 +175,7 @@ test('administrators work through reports, hide and restore stories, and leave a
   for(const who of [guest,bad.as,one.as])await who('/posts/'+post,'GET',undefined,404)
   assert.equal((await guest('/posts?q='+t)).posts.length,0)
   assert.equal((await guest('/users/'+bad.name)).posts.length,0)
-  assert.ok(!JSON.stringify(await guest('/public-pages')).includes(post))
+  assert.ok(!JSON.stringify(await publicPages(guest)).includes(post))
   await one.as('/posts/'+post+'/been','POST',undefined,404)
   await bad.as('/posts/'+post,'DELETE',undefined,404)
   assert.ok((await list('resolved')).some(x=>x.id===r.id && x.hidden))

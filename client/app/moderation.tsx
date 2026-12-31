@@ -35,6 +35,8 @@ export const hideStory=(id:string,name:string|null):Decision=>({title:'Hide this
   text:<>Nobody will be able to see {storyBy(name)}, including {name?'@'+name:'its writer'}. Nothing is deleted, and you can restore it from Admin → Hidden.</>})
 export const showStory=(id:string,name:string|null):Decision=>({title:'Restore this story?',action:'Restore story',method:'DELETE',path:'/admin/posts/'+id+'/hidden',
   text:<>{name?'@'+name+'’s story':'This anonymous story'} will be visible to everyone again, with its comments and reactions.</>})
+export const looksFine=(id:string,kind:'story'|'account',name:string|null):Decision=>({title:'Nothing wrong here?',action:'Looks fine',method:'POST',path:'/admin/review/'+kind+'/'+id,
+  text:<>{kind==='story'?storyBy(name).replace(/^t/,'T'):'@'+name} leaves this list. It comes back if the words or links change.</>})
 export const suspendAccount=(id:string,name:string):Decision=>({title:'Suspend @'+name+'?',action:'Suspend account',method:'POST',path:'/admin/users/'+id+'/suspension',danger:true,
   text:'They will be signed out and can’t sign in until you restore them. Their posts stay up.'})
 export const restoreAccount=(id:string,name:string):Decision=>({title:'Restore @'+name+'?',action:'Restore account',method:'DELETE',path:'/admin/users/'+id+'/suspension',

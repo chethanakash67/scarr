@@ -5,7 +5,7 @@ import {api,type User} from './model'
 import {DeleteAccount,Initial} from './community'
 import {Menu} from './menu'
 import {called} from './anonymous'
-import {Decide,deleteComment,hideStory,restoreAccount,seeWriter,showStory,suspendAccount,type Decision} from './moderation'
+import {Decide,deleteComment,hideStory,looksFine,restoreAccount,seeWriter,showStory,suspendAccount,type Decision} from './moderation'
 import {Modal} from './shell'
 import {reasons} from './safety'
 
@@ -167,7 +167,59 @@ function Shareables({close}:{close:()=>void}){
     {foot}
   </>
 }
-const did:Record<string,string>={see_writer:'looked up who wrote a story by',hide_story:'hid a story by',restore_story:'restored a story by',delete_story:'deleted a story by',delete_comment:'deleted a comment by',
+type Unread={id:string,kind:'story'|'account',reason:'same_words'|'same_link'|'same_about',detail:string,times:number,at:string,excerpt:string,username:string|null}
+const why=(r:Unread)=>r.reason==='same_words'?people(r.times,'story','stories')+' with nearly the same words':r.reason==='same_about'?people(r.times,'profile')+' with the same bio':r.detail+' appears in '+people(r.times,r.kind==='story'?'story':'profile',r.kind==='story'?'stories':'profiles')
+/** Repeated words and links. Often a sign of promotion, so a person has a look. Nothing is hidden by itself. */
+function Review({close}:{close:()=>void}){
+  const [found,setFound]=useState<{items:Unread[],more:boolean}|null>(null)
+  const [error,setError]=useState('')
+  const [decision,setDecision]=useState<Decision|null>(null)
+  const load=()=>{setError('');api<{items:Unread[],more:boolean}>('/admin/review').then(setFound).catch(e=>setError(e.message))}
+  useEffect(load,[])
+  return <>
+    <p className="muted">Stories and profiles that repeat the same words or links. This can be promotion, or just chance. Nothing here was hidden.</p>
+    {found?.items.map(r=><div className="reportRow" key={r.id}>
+      <b dir="auto">{why(r)}</b><small>{r.kind==='story'?'Story':'Profile'} by {called(r.username)} · {day(r.at)}</small>
+      {r.excerpt && <blockquote dir="auto">{r.excerpt}</blockquote>}
+      <div><a href={r.kind==='story'?'/post/'+r.id:'/u/'+r.username} onClick={close}>Open</a>
+        <button onClick={()=>setDecision(looksFine(r.id,r.kind,r.username))}>Looks fine</button>
+        {r.kind==='story' && <button onClick={()=>setDecision(hideStory(r.id,r.username))}>Hide story</button>}</div>
+    </div>)}
+    {found?.items.length===0 && <p>Nothing repeated right now.</p>}
+    {found?.more && <p className="muted">There are more. They show up as you go through these.</p>}
+    {!found && !error && <p role="status">loading…</p>}
+    {error && <p role="alert">{error} <button onClick={load}>try again</button></p>}
+    {decision && <Decide decision={decision} close={()=>setDecision(null)} done={()=>{setDecision(null);load()}}/>}
+  </>
+}
+const counted:Record<string,string>={view:'Opened',arrive:'First page of a visit',story_read:'Read to the end, about 20 seconds or more',next_story:'Opened a second story',LCP:'Main content appeared',INP:'Reacted to a tap',CLS:'Page stayed still'}
+const counts:Record<string,string>={search:'from a search engine',paid:'from an advert',link:'from a link elsewhere',direct:'directly, or from an app that doesn’t say',unknown:'origin unknown, or back after a break',good:'quickly enough','needs-improvement':'a little slow',poor:'too slow'}
+const kindOf:Record<string,string>={home:'the front page',stories:'the archive',topic:'a topic',story:'a story',writer:'a writer’s page',guide:'How Scarr works'}
+type Tally={name:string,page:string,detail:string,count:number|null}
+type Share={visits:number|null,went_on:number|null,share:number|null}
+const wentOn=(s:Share)=>s.share===null?'too few to show':s.went_on+' ('+s.share+'%)'
+const Tallies=({of}:{of:Tally[]})=><>{of.map(c=><div className="adminRow" key={c.name+c.page+c.detail}><span>{counted[c.name]??c.name}<small>{c.page}{c.detail && ', '+(c.name==='CLS'?{good:'yes','needs-improvement':'moved a little',poor:'moved a lot'}[c.detail]:counts[c.detail]??c.detail)}</small></span><b>{c.count??'under 5'}</b></div>)}</>
+function Reading(){
+  const [data,setData]=useState<{on:boolean,counts:Tally[],search:Share,visits:(Share & {source:string,landing:string})[],before:Tally[]}|null>(null)
+  const [error,setError]=useState('')
+  useEffect(()=>{api<NonNullable<typeof data>>('/admin/reading').then(setData).catch(e=>setError(e.message))},[])
+  if(error)return <p role="alert">{error}</p>
+  if(!data)return <p role="status">loading…</p>
+  return <>
+    <p className="muted">{data.on?'Totals for the last 28 days. They never say who, or which story. Visitors who asked not to be tracked are not counted.':'Counting is off. The README says how to turn it on, and what to do first.'}</p>
+    {(data.on || !!data.visits.length) && <div role="group" aria-label="From search to a second story">
+      <div className="adminRow"><span>Went on to a second story after a search<small>{data.search.share===null?'Not enough visits yet. This needs at least 5 that went on and 5 that didn’t.':
+        data.search.went_on+' of '+data.search.visits+' visits that came from a search engine and began on a story'}</small></span><b>{data.search.share===null?'–':data.search.share+'%'}</b></div>
+    </div>}
+    {!!data.visits.length && <div role="group" aria-label="Where visits began"><h3>Where visits began</h3>
+      {data.visits.map(v=><div className="adminRow" key={v.source+v.landing}><span>On {kindOf[v.landing]??v.landing}, {counts[v.source]??v.source}<small>Went on to a second story: {wentOn(v)}</small></span><b>{v.visits??'under 5'}</b></div>)}</div>}
+    {!!data.counts.length && <div role="group" aria-label="What was opened"><h3>What was opened</h3><Tallies of={data.counts}/></div>}
+    {!!data.before.length && <div role="group" aria-label="Counted the earlier way"><h3>Counted the earlier way</h3>
+      <p className="muted">Arrivals and second stories used to be counted separately, so no share can be worked out from these. They are not part of the numbers above.</p><Tallies of={data.before}/></div>}
+    {data.on && !data.counts.length && !data.visits.length && <p>Nothing counted yet.</p>}
+  </>
+}
+const did:Record<string,string>={review_fine:'found nothing wrong with',see_writer:'looked up who wrote a story by',hide_story:'hid a story by',restore_story:'restored a story by',delete_story:'deleted a story by',delete_comment:'deleted a comment by',
   suspend_account:'suspended',restore_account:'restored',delete_account:'deleted the account of',
   report_reviewing:'started reviewing a report about',report_resolved:'resolved a report about',report_dismissed:'dismissed a report about'}
 function before({previous:p}:Entry){
@@ -201,7 +253,7 @@ export function AdminPanel({close}:{close:()=>void}){
   const [busy,setBusy]=useState(true)
   const [error,setError]=useState('')
   const [removing,setRemoving]=useState<Member|null>(null)
-  const [tab,setTab]=useState<'members'|'reports'|'hidden'|'sharing'|'history'>('members')
+  const [tab,setTab]=useState<'members'|'reports'|'review'|'reading'|'hidden'|'sharing'|'history'>('members')
   const [decision,setDecision]=useState<Decision|null>(null)
   const request=useRef(0)
   function count(){api<Summary>('/admin/summary').then(setTotals).catch(()=>{})}
@@ -233,10 +285,10 @@ export function AdminPanel({close}:{close:()=>void}){
         <div><b>{totals.comments}</b>comments<small>{totals.suspended} suspended</small></div>
       </div>}
       <div className="adminTabs" role="group" aria-label="Admin sections">
-        {([['members','Members'],['reports','Reports'+(totals?.reports?' ('+totals.reports+')':'')],['hidden','Hidden'],['sharing','Shareable'],['history','History']] as const).map(([key,name])=>
+        {([['members','Members'],['reports','Reports'+(totals?.reports?' ('+totals.reports+')':'')],['review','Review'],['hidden','Hidden'],['sharing','Shareable'],['history','History'],['reading','Reading']] as const).map(([key,name])=>
           <button key={key} aria-pressed={key===tab} onClick={()=>setTab(key)}>{name}</button>)}
       </div>
-      {tab==='reports'?<Reports close={close} changed={count}/>:tab==='hidden'?<HiddenStories/>:tab==='sharing'?<Shareables close={close}/>:tab==='history'?<History/>:<>
+      {tab==='reports'?<Reports close={close} changed={count}/>:tab==='review'?<Review close={close}/>:tab==='reading'?<Reading/>:tab==='hidden'?<HiddenStories/>:tab==='sharing'?<Shareables close={close}/>:tab==='history'?<History/>:<>
       <input type="search" aria-label="Search members" placeholder="Search name, username or email" maxLength={100}
         value={input} onChange={e=>setInput(e.target.value)}/>
       {error && <p role="alert">{error}</p>}
